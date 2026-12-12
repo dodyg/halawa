@@ -371,6 +371,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             {
                 linked.Token.ThrowIfCancellationRequested();
                 var result = await navigate(session, linked.Token);
+                result = await page.FollowMarkdownAsync(session, result, linked.Token);
                 loaded = result.IsOk;
                 if (loaded)
                     committed = page.BonBon.Address(result.Value.Url)?.AbsoluteUri;
@@ -507,6 +508,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             {
                 var result = await session.MouseUpAsync(point.X, point.Y, button,
                     modifiers.HasShift, modifiers.HasCtrl && !newTab, modifiers.HasAlt, modifiers.HasSuper, token);
+                result = await page.FollowMarkdownAsync(session, result, token);
                 if (result.IsErr && !ExpectedBonBonResult(result.Error.Message))
                     Post(() => ShowError(result.Error.Message));
             }
@@ -549,8 +551,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
                 modifiers.HasShift ? e.Key.ToString() : e.Key.ToString().ToLowerInvariant(),
             _ => null
         };
-        return key is not null && page!.Send((session, token) => session.PressKeyAsync(key,
-            modifiers.HasShift, modifiers.HasCtrl, modifiers.HasAlt, modifiers.HasSuper, token));
+        return key is not null && page!.Send(async (session, token) =>
+        {
+            var state = await session.PressKeyAsync(key, modifiers.HasShift, modifiers.HasCtrl, modifiers.HasAlt, modifiers.HasSuper, token);
+            await page.FollowMarkdownAsync(session, state, token);
+        });
     }
 
     private bool ClipboardKey(Key key)

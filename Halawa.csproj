@@ -11,7 +11,7 @@
     <InternalsVisibleTo Include="Halawa.Tests" />
     <PackageReference Include="Goo" Version="0.33.1" />
     <PackageReference Include="Goo.Widgets" Version="0.24.0" />
-    <PackageReference Include="Starling.Engine" Version="0.8.0" />
+    <PackageReference Include="Starling.Engine" Version="0.9.0" />
     <PackageReference Include="AngleSharp" Version="1.11.1" />
     <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="YamlDotNet" Version="18.1.1" />

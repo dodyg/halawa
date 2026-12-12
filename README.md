@@ -45,7 +45,7 @@ Enter an HTTP or HTTPS address in the toolbar. Addresses without a scheme use HT
 
 Use **Calendar** to browse published dates on sites with dated OPML entries. **Reader** is the default stylesheet for new profiles. Existing profiles keep their selected stylesheet. See [COMPLIANCE.md](COMPLIANCE.md) for verified behavior and remaining gaps.
 
-Halawa opens `.md` and `.markdown` addresses in BonBon mode. Choose **BonBon** in the toolbar to use the reader for an address without a Markdown extension. Try `https://dave.writersweb.org/worknotes.md`.
+Halawa opens `.md` and `.markdown` addresses in BonBon mode. It also switches to BonBon when an ordinary navigation returns a Markdown document, even for a folder URL. Try `https://dave.writersweb.org/scripting/`.
 
 BonBon negotiates Markdown over HTTP and HTTPS, expands front matter macros, and supports relative links, captions, OPML contents, site search, mirrors, and live updates on sites that publish the corresponding metadata. Markdown authors cannot run scripts or set the page’s stylesheet. A linked HTML page with a Markdown alternate opens in the reader. Other HTML links open in the Windows default browser. Typed HTML addresses in BonBon mode show escaped source when there is no Markdown alternate. The reader also displays raster images, PDF pages, and text files, and offers other files as downloads.
 

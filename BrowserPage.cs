@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Goo;
+using Starling.Common;
 using Starling.Engine;
 
 namespace Halawa;
@@ -45,6 +46,34 @@ internal sealed class BrowserPage
     public bool Stop() => Volatile.Read(ref session)?.Stop() == true;
 
     public bool Send(Func<PageSession, CancellationToken, Task> command) => commands.Writer.TryWrite(command);
+
+    public ValueTask<Result<PageState, RenderError>> FollowMarkdownAsync(PageSession page, Result<PageState, RenderError> result,
+        CancellationToken token)
+    {
+        if (result.IsOk && result.Value.Navigation is NavigationResult.Download { Response: var download } &&
+            BonBonDocument.IsMarkdown(BonBonDocument.MediaType(download.MimeType), "") &&
+            Uri.TryCreate(download.Url, UriKind.Absolute, out var url) && BonBonDocument.WebUri(url) is not null)
+        {
+            // The original response did not commit a page. Let BonBon negotiate and load the final URL.
+            return new(page.NavigateAsync(BonBon.Open(url), token));
+        }
+
+        return new(result);
+    }
+
+    public async ValueTask<PageState> FollowMarkdownAsync(PageSession page, PageState state, CancellationToken token)
+    {
+        if (state.Navigation is not NavigationResult.Download)
+            return state;
+
+        var result = await FollowMarkdownAsync(page, Result<PageState, RenderError>.Ok(state), token);
+        if (result.IsOk)
+            return result.Value;
+
+        if (!BonBon.IsEmptyNavigation(result.Error.Message))
+            reportError(result.Error.Message);
+        return state;
+    }
 
     public void Move(Point point)
     {
@@ -91,6 +120,7 @@ internal sealed class BrowserPage
             var state = lastInfo?.Url is null
                 ? await page.GetStateAsync(token)
                 : await page.AdvanceAsync(token);
+            state = await FollowMarkdownAsync(page, state, token);
             if (state.Url is not null && await page.NeedsRenderAsync(token))
             {
                 using var frame = await page.RenderAsync(token);
