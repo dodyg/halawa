@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Halawa;
 
@@ -25,7 +26,6 @@ internal sealed class BonBonProfile
         table{border-collapse:collapse}th,td{border:1px solid #aab3bc;padding:.3em .6em}.pdf-page{max-width:none}.pdf-page figure img{width:100%;max-width:65rem}
         """;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly Lock fileGate = new();
     private bool initialized;
     private int styleRevision;
@@ -114,15 +114,19 @@ internal sealed class BonBonProfile
     }
 
     private BonBonSettings ReadSettings() =>
-        JsonSerializer.Deserialize<BonBonSettings>(File.ReadAllText(SettingsFile), JsonOptions) ?? new();
+        JsonSerializer.Deserialize(File.ReadAllText(SettingsFile), ProfileJsonContext.Default.BonBonSettings) ?? new();
 
     private void WriteSettings(BonBonSettings settings)
     {
         var temporary = SettingsFile + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
+        File.WriteAllText(temporary, JsonSerializer.Serialize(settings, ProfileJsonContext.Default.BonBonSettings));
         File.Move(temporary, SettingsFile, overwrite: true);
     }
 }
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = true)]
+[JsonSerializable(typeof(BonBonSettings))]
+internal partial class ProfileJsonContext : JsonSerializerContext;
 
 internal sealed record BonBonSettings
 {

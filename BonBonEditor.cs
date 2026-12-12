@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace Halawa;
 
-internal static class BonBonEditor
+internal static partial class BonBonEditor
 {
     private static readonly Lock ReturnGate = new();
 
@@ -44,7 +45,8 @@ internal static class BonBonEditor
         var id = Guid.NewGuid().ToString("N");
         var path = TokenPath(profile, id);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(new EditorTrip(editor.IdnHost, returnPage, isNew, DateTimeOffset.UtcNow)));
+        var trip = new EditorTrip(editor.IdnHost, returnPage, isNew, DateTimeOffset.UtcNow);
+        File.WriteAllText(path, JsonSerializer.Serialize(trip, EditorJsonContext.Default.EditorTrip));
         var returnUrl = new UriBuilder(returnPage) { Scheme = "bon", Port = returnPage.IsDefaultPort ? -1 : returnPage.Port }.Uri;
         var link = AddQuery(editor, "urlForReturn", AddQuery(returnUrl, "returnToken", id).AbsoluteUri);
         Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true });
@@ -63,7 +65,7 @@ internal static class BonBonEditor
             try
             {
                 File.Move(path, path + ".used");
-                try { trip = JsonSerializer.Deserialize<EditorTrip>(File.ReadAllText(path + ".used")); }
+                try { trip = JsonSerializer.Deserialize(File.ReadAllText(path + ".used"), EditorJsonContext.Default.EditorTrip); }
                 finally { File.Delete(path + ".used"); }
             }
             catch (IOException) { return null; }
@@ -116,6 +118,10 @@ internal static class BonBonEditor
 
     private static string TokenPath(BonBonProfile profile, string id) => Path.Combine(profile.Folder, "editor-returns", id + ".json");
     private sealed record EditorTrip(string Domain, Uri Page, bool NewPost, DateTimeOffset Created);
+
+    [JsonSerializable(typeof(EditorTrip))]
+    private partial class EditorJsonContext : JsonSerializerContext;
+
     private sealed record EditorFeed(string? Markdown, string? Title, string? PubDate, string? Guid);
 }
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using Jint;
@@ -9,9 +10,18 @@ using Jint.Runtime;
 
 namespace Halawa;
 
-internal static class BonBonHandlers
+internal static partial class BonBonHandlers
 {
     internal sealed record Result(string? Html, string? Title, string? Error);
+
+    private sealed record HandlerOptions(
+        [property: JsonPropertyName("pagetext")] string PageText,
+        string Url, string UrlActual, string ContentType, string Extension,
+        IReadOnlyDictionary<string, string> Headers, JsonElement Config, string Version);
+
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+    [JsonSerializable(typeof(HandlerOptions))]
+    private partial class HandlerJsonContext : JsonSerializerContext;
 
     private const int MaxScriptBytes = 128 * 1024;
     private const int MaxConfigBytes = 64 * 1024;
@@ -174,17 +184,9 @@ internal static class BonBonHandlers
 
             string config = ReadOptionalFile(Path.Combine(folder, "config.json"), MaxConfigBytes) ?? "{}";
             using var configDocument = JsonDocument.Parse(config);
-            string optionsJson = JsonSerializer.Serialize(new
-            {
-                pagetext = pageText,
-                url = requestedUrl.AbsoluteUri,
-                urlActual = actualUrl.AbsoluteUri,
-                contentType,
-                extension,
-                headers,
-                config = configDocument.RootElement,
-                version = Version
-            });
+            var handlerOptions = new HandlerOptions(pageText, requestedUrl.AbsoluteUri, actualUrl.AbsoluteUri,
+                contentType, extension, headers, configDocument.RootElement, Version);
+            string optionsJson = JsonSerializer.Serialize(handlerOptions, HandlerJsonContext.Default.HandlerOptions);
 
             var deadline = new OperationDeadlineConstraint();
             deadline.Begin(Timeout, token);

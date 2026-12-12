@@ -103,12 +103,54 @@ public class BonBonTests
         {
             var profile = new BonBonProfile(folder.FullName);
             await Assert.That(profile.Settings().Stylesheet).IsEqualTo("reader");
+            var config = File.ReadAllText(Path.Combine(folder.FullName, "config.json"));
+            await Assert.That(config).Contains("\"stylesheet\": \"reader\"");
             await Assert.That(profile.Stylesheets().Count).IsEqualTo(5);
             var basic = Path.Combine(folder.FullName, "stylesheets", "basic.css");
             File.WriteAllText(basic, "body{color:green}");
             profile.SelectStylesheet("basic");
             var reopened = new BonBonProfile(folder.FullName);
             await Assert.That(await reopened.ReadCssAsync(CancellationToken.None)).IsEqualTo("body{color:green}");
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task EditorReadsExistingReturnTokens()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var tokens = folder.CreateSubdirectory("editor-returns");
+            var id = Guid.NewGuid().ToString("N");
+            File.WriteAllText(Path.Combine(tokens.FullName, id + ".json"), $$"""
+                {"Domain":"editor.example","Page":"https://example.com/post","NewPost":true,"Created":"{{DateTimeOffset.UtcNow:O}}"}
+                """);
+            var result = BonBonEditor.Consume(new BonBonProfile(folder.FullName), new Uri($"bon://example.com/?returnToken={id}"));
+            await Assert.That(result?.Page.AbsoluteUri).IsEqualTo("https://example.com/post");
+            await Assert.That(result?.NewPost).IsTrue();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task HandlerReceivesOriginalOptionNamesAndHeaderKeys()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var handler = folder.CreateSubdirectory("handlers/user/demo");
+            File.WriteAllText(Path.Combine(handler.FullName, "config.json"), """{"label":"test"}""");
+            File.WriteAllText(Path.Combine(handler.FullName, "handler.js"), """
+                function handler(o, callback) {
+                    callback(null, { htmltext: "ok", title: [o.pagetext, o.url, o.urlActual, o.contentType,
+                        o.extension, o.headers["X-Test"], o.config.label, typeof o.version].join("|") });
+                }
+                """);
+            var result = BonBonHandlers.Render(folder.FullName, "text", new Uri("https://example.com/a"),
+                new Uri("https://example.com/b"), "text/plain", "demo",
+                new Dictionary<string, string> { ["X-Test"] = "value" }, CancellationToken.None);
+            await Assert.That(result?.Title).IsEqualTo("text|https://example.com/a|https://example.com/b|text/plain|demo|value|test|string");
         }
         finally { folder.Delete(recursive: true); }
     }
