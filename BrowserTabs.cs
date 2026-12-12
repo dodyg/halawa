@@ -8,6 +8,7 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
     private readonly List<Tab> tabs = [];
     private readonly List<Task> closed = [];
     private Tab active;
+    private Tab? tabToReveal;
     private int nextId;
 
     public BrowserTabs(string? startupAddress)
@@ -16,7 +17,16 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
         tabs.Add(active);
     }
 
-    private Tab Create(string? address, bool markdown) => new(++nextId, new BrowserWindow(address, this, markdown));
+    private Tab Create(string? address, bool markdown)
+    {
+        var tab = new Tab(++nextId, new BrowserWindow(address, this, markdown));
+        tab.Handle.MetricsChanged += metrics =>
+        {
+            if (metrics.IsMounted && metrics.BorderBox.Width > 0 && ReferenceEquals(tabToReveal, tab))
+                Post(RevealActiveTab);
+        };
+        return tab;
+    }
 
     protected override void Mounted() => Host.PreviewKeyPressed += Shortcut;
     protected override void Unmounting() => Host.PreviewKeyPressed -= Shortcut;
@@ -30,12 +40,25 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
             new Container
             {
                 Key = "tabs",
-                Class = "browser-toolbar",
+                Class = "browser-tab-strip",
                 FlexDirection = FlexDirection.Row,
-                Padding = 4,
-                Gap = 4,
-                ScrollbarX = Scrollbar.Default,
-                Children = [.. tabs.Select(TabButton), TabAction("+", "New tab", () => Add(null, false))]
+                Accessibility = new Accessibility { Name = "Browser tabs" },
+                Children =
+                [
+                    new Container
+                    {
+                        FlexDirection = FlexDirection.Row,
+                        FlexGrow = 1,
+                        MinWidth = 0,
+                        Gap = 4,
+                        OverflowX = Overflow.Scroll,
+                        OverflowY = Overflow.Hidden,
+                        ScrollbarX = Scrollbar.Default,
+                        Accessibility = new Accessibility { Role = AccessibilityRole.TabList, Name = "Open tabs" },
+                        Children = tabs.Select(TabButton).ToList()
+                    },
+                    TabAction("+", "New tab", () => Add(null, false))
+                ]
             },
             .. tabs.Select(tab => (Blob)new Container
             {
@@ -51,8 +74,9 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
     private Blob TabButton(Tab tab)
     {
         var title = tab.View.TabTitle;
-        var shown = title.Length > 32 ? title[..31] + "…" : title;
-        var tabButton = (Button)TabAction(shown, title, () => Activate(tab), ReferenceEquals(tab, active));
+        var selected = ReferenceEquals(tab, active);
+        var tabButton = (Button)TabAction(title, title, () => Activate(tab), isTab: true);
+        tabButton.Accessibility = new Accessibility { Role = AccessibilityRole.Tab, Name = title, Selected = selected };
         tabButton.PointerDragAxis = LayoutAxis.Horizontal;
         tabButton.OnPointerDrag = gesture =>
         {
@@ -63,12 +87,13 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
         {
             Key = $"button-{tab.Id}",
             Handle = tab.Handle,
+            Class = selected ? "browser-active-tab" : null,
             FlexDirection = FlexDirection.Row,
             FlexShrink = 0,
             Children =
             [
                 tabButton,
-                TabAction("×", "Close tab", () => Close(tab))
+                TabAction("×", $"Close {title}", () => Close(tab))
             ]
         };
     }
@@ -81,7 +106,7 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
             to = tabs.Count;
         if (from < to)
             to--;
-        if (from == to)
+        if (from < 0 || from == to)
             return;
 
         tabs.RemoveAt(from);
@@ -89,12 +114,19 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
         Rebuild();
     }
 
-    private static Blob TabAction(string label, string name, Action action, bool selected = false) => new ActionButton
+    private static Blob TabAction(string label, string name, Action action, bool isTab = false) => new ActionButton
     {
         Content = label,
         AccessibilityName = name,
-        Variant = selected ? ButtonVariant.Subtle : ButtonVariant.Ghost,
-        Style = new Style { Padding = Edges.Horizontal(8), FlexShrink = 0 },
+        Variant = ButtonVariant.Ghost,
+        Style = new Style
+        {
+            Width = isTab ? 148 : 34,
+            MinHeight = 32,
+            Padding = isTab ? Edges.Horizontal(9) : Edges.Horizontal(0),
+            FlexShrink = 0,
+            JustifyContent = isTab ? JustifyContent.Start : JustifyContent.Center
+        },
         OnClick = action
     }.Build();
 
@@ -116,6 +148,7 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
         previous.View.ActivationChanged(false);
         tab.View.ActivationChanged(true);
         UpdateTitle(tab.View);
+        QueueTabReveal();
     }
 
     private void Close(Tab tab)
@@ -151,10 +184,33 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
             var offset = modifiers.HasShift ? -1 : 1;
             Activate(tabs[(tabs.IndexOf(active) + offset + tabs.Count) % tabs.Count]);
         }
+        else if (modifiers == (KeyModifiers.Ctrl | KeyModifiers.Shift) && key is Key.PageUp or Key.PageDown)
+        {
+            var from = tabs.IndexOf(active);
+            var to = Math.Clamp(from + (key == Key.PageUp ? -1 : 1), 0, tabs.Count - 1);
+            (tabs[from], tabs[to]) = (tabs[to], tabs[from]);
+            Rebuild();
+            QueueTabReveal();
+        }
         else
             return false;
 
         return true;
+    }
+
+    private void QueueTabReveal()
+    {
+        tabToReveal = active;
+        After(0, RevealActiveTab);
+    }
+
+    private void RevealActiveTab()
+    {
+        if (ReferenceEquals(tabToReveal, active) && active.Handle.BorderBox.Width > 0)
+        {
+            tabToReveal = null;
+            active.Handle.ScrollIntoView();
+        }
     }
 
     public async ValueTask DisposeAsync()

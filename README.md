@@ -32,6 +32,8 @@ Enter an HTTP or HTTPS address in the toolbar. Addresses without a scheme use HT
 | `Esc` | Stop an active load |
 | `Ctrl+T` / `Ctrl+W` | Open or close a tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch tabs |
+| `Ctrl+Shift+Page Up` / `Ctrl+Shift+Page Down` | Move the active tab left or right |
+| `Ctrl+F` | Find text in the current page |
 
 ## BonBon
 
@@ -39,8 +41,8 @@ Halawa opens `.md` and `.markdown` addresses in BonBon mode. Choose **BonBon** i
 
 BonBon negotiates Markdown over HTTP and HTTPS, expands front matter macros, and supports relative links, captions, OPML contents, site search, mirrors, and live updates on sites that publish the corresponding metadata. Markdown authors cannot run scripts or set the page’s stylesheet. A linked HTML page with a Markdown alternate opens in the reader. Other HTML links open in the Windows default browser. Typed HTML addresses in BonBon mode show escaped source when there is no Markdown alternate. The reader also displays raster images, PDF pages, and text files, and offers other files as downloads.
 
-Use **Styles**, **Bookmarks**, **History**, and **Source** in the BonBon toolbar. `Ctrl+F` finds text in a BonBon page, `Ctrl+D` bookmarks it, and Ctrl-click opens a link in a new tab. Use **Data folder** for the selected stylesheet, custom CSS, bookmark settings, and file handlers. Its default path is `%LOCALAPPDATA%\Halawa\BonBon`.
+Use **Styles** in the BonBon toolbar. The browser menu contains **Bookmarks**, **History**, **View Page Source**, and BonBon setup commands. `Ctrl+D` bookmarks the current BonBon page, and Ctrl-click opens a link in a new tab. Use **Open Data Folder** for the selected stylesheet, custom CSS, bookmark settings, and file handlers. Its default path is `%LOCALAPPDATA%\Halawa\BonBon`.
 
-**Enable bon:// links** registers Halawa for the Windows account. **New post** and **Edit this Page** open an external editor, and a one-time `bon://` return link opens the resulting post in Halawa. Set `urlForNewPost` in `config.json` to use another editor. See the [BonBon web reference](https://github.com/scripting/BonBon/blob/main/docs/readme.md) for the wire formats.
+**Enable BonBon Links** registers Halawa for the Windows account. **New Post** and **Edit This Page** open an external editor, and a one-time `bon://` return link opens the resulting post in Halawa. Set `urlForNewPost` in `config.json` to use another editor. See the [BonBon web reference](https://github.com/scripting/BonBon/blob/main/docs/readme.md) for the wire formats.
 
 Starling is experimental and runs in the Halawa process. Use Halawa with trusted sites and local development fixtures. See [Starling's page-session documentation](https://github.com/voltern-org/starling/blob/main/docs/page-session.md) for its web compatibility and security limits.

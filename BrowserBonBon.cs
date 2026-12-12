@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Goo;
+using Goo.Widgets;
 using Starling.Engine;
 using AxNode = Starling.Engine.Accessibility.AccessibilityNode;
 using AxRole = Starling.Engine.Accessibility.AccessibilityRole;
@@ -12,16 +13,53 @@ internal sealed partial class BrowserWindow
     private BonBonPanel bonBonPanel;
     private IReadOnlyList<string> stylesheetNames = [];
     private string siteSearch = "";
+    private string? currentStylesheet;
     private (Uri Socket, Uri Address)? watchedPage;
     private readonly List<ContentsLink> history = [];
     private IReadOnlyDictionary<string, string> bookmarks = new Dictionary<string, string>();
     private readonly ElementHandle findField = new();
+    private readonly ElementHandle siteSearchField = new();
     private Uri? selectedLink;
     private string findText = "";
     private string findStatus = "";
     private int findIndex = -1;
 
-    private Blob BonBonButton() => BonBonCommand("BonBon", ToggleBonBon, BonBonMode);
+    private Blob BonBonButton() => new ActionButton
+    {
+        Content = "BonBon", AccessibilityName = "BonBon reading mode", Pressed = BonBonMode,
+        Variant = BonBonMode ? ButtonVariant.Subtle : ButtonVariant.Ghost,
+        OnClick = (Action)ToggleBonBon,
+        Style = new Style { FlexShrink = 0, Padding = Edges.Horizontal(8) }
+    }.Build();
+
+    private Blob BrowserMenu()
+    {
+        var items = new List<MenuItem> { MenuAction("find", "Find in Page", OpenFind, info?.Url is null, "Ctrl+F") };
+        if (BonBonMode)
+        {
+            var document = info?.BonBon;
+            items.AddRange([
+                MenuAction("bookmark", "Bookmarks", OpenBookmarks),
+                MenuAction("history", "History", () => TogglePanel(BonBonPanel.History)),
+                MenuAction("source", "View Page Source", () => OpenAddress(document!.Url, true, source: true), document is null),
+                new MenuItem { Id = "publishing-separator", Separator = true },
+                MenuAction("new-post", "New Post", () => LaunchEditor(null)),
+                .. document?.Editor is { } editor ? new[] { MenuAction("edit", "Edit This Page", () => LaunchEditor(editor)) } : [],
+                MenuAction("data", "Open Data Folder", OpenDataFolder),
+                MenuAction("protocol", "Enable BonBon Links", EnableBonBonProtocol)
+            ]);
+        }
+        return new MenuButton
+        {
+            Trigger = new Text { Content = "⋯", FontSize = 19 },
+            AccessibilityName = "Browser menu", Items = items,
+            Variant = ButtonVariant.Ghost, Placement = PortalPlacement.BottomEnd,
+            Style = new Style { Width = 36, FlexShrink = 0, Padding = 0, JustifyContent = JustifyContent.Center }
+        }.Build();
+    }
+
+    private static MenuItem MenuAction(string id, string title, Action action, bool disabled = false, string? shortcut = null) =>
+        new(id, title, action, shortcut) { Disabled = disabled };
 
     private static Blob BonBonCommand(string title, Action action, bool selected = false, bool disabled = false) =>
         new Goo.Widgets.ActionButton
@@ -63,79 +101,102 @@ internal sealed partial class BrowserWindow
 
     private IEnumerable<Blob> BonBonControls()
     {
-        if (!BonBonMode)
-            yield break;
-
         var document = info?.BonBon;
-        yield return new Container
+        if (BonBonMode)
         {
-            Key = "bonbon-toolbar",
-            Class = "browser-toolbar",
-            FlexDirection = FlexDirection.Row,
-            FlexWrap = FlexWrap.Wrap,
-            Gap = 4,
-            Padding = 4,
-            Children =
-            [
-                BonBonCommand("Previous page", () => OpenBonBon(document?.Previous), disabled: document?.Previous is null),
-                BonBonCommand("Next page", () => OpenBonBon(document?.Next), disabled: document?.Next is null),
-                BonBonCommand("Contents", () => TogglePanel(BonBonPanel.Contents), bonBonPanel == BonBonPanel.Contents,
-                    document?.Contents is not { Count: > 0 }),
-                BonBonCommand("Site search", () => TogglePanel(BonBonPanel.Search), bonBonPanel == BonBonPanel.Search,
-                    document?.Search is null),
-                BonBonCommand("Styles", OpenStyles, bonBonPanel == BonBonPanel.Styles),
-                BonBonCommand("Bookmarks", OpenBookmarks, bonBonPanel == BonBonPanel.Bookmarks),
-                BonBonCommand("History", () => TogglePanel(BonBonPanel.History), bonBonPanel == BonBonPanel.History),
-                BonBonCommand("Source", () => OpenAddress(document!.Url, true, source: true), disabled: document is null),
-                BonBonCommand("New post", () => LaunchEditor(null)),
-                .. document?.Editor is not null ? new[] { BonBonCommand("Edit this Page", () => LaunchEditor(document.Editor)) } : [],
-                BonBonCommand("Data folder", OpenDataFolder),
-                BonBonCommand("Enable bon:// links", EnableBonBonProtocol)
-            ]
-        };
+            yield return new Container
+            {
+                Key = "bonbon-toolbar",
+                Class = "browser-toolbar",
+                Accessibility = new Accessibility { Name = "BonBon page tools" },
+                FlexDirection = FlexDirection.Row,
+                FlexWrap = FlexWrap.Wrap,
+                Padding = 4,
+                Children =
+                [
+                    .. document?.Previous is null ? [] : new[] { BonBonCommand("Previous Page", () => OpenBonBon(document.Previous)) },
+                    .. document?.Next is null ? [] : new[] { BonBonCommand("Next Page", () => OpenBonBon(document.Next)) },
+                    .. document?.Contents is not { Count: > 0 } ? [] : new[]
+                        { BonBonCommand("Contents", () => TogglePanel(BonBonPanel.Contents), bonBonPanel == BonBonPanel.Contents) },
+                    .. document?.Search is null ? [] : new[] { BonBonCommand("Site Search", OpenSiteSearch, bonBonPanel == BonBonPanel.Search) },
+                    BonBonCommand("Styles", OpenStyles, bonBonPanel == BonBonPanel.Styles)
+                ]
+            };
+        }
 
         if (bonBonPanel != BonBonPanel.None)
             yield return new Container
             {
                 Key = "bonbon-panel",
-                Class = "browser-toolbar",
-                MaxHeight = 180,
-                ScrollbarY = Scrollbar.Default,
-                Children = PanelContents(document)
+                Class = "browser-panel",
+                Children =
+                [
+                    new Container
+                    {
+                        FlexDirection = FlexDirection.Row,
+                        AlignItems = AlignItems.Center,
+                        Children =
+                        [
+                            new Text { Content = PanelTitle(), Class = "browser-panel-title", FlexGrow = 1 },
+                            Button("×", "Close panel", ClosePanel)
+                        ]
+                    },
+                    .. PanelContents(document)
+                ]
             };
     }
 
     private IList<Blob> PanelContents(BonBonPageInfo? document) => bonBonPanel switch
     {
-        BonBonPanel.Contents => document?.Contents is { } contents
-            ? contents.Take(500).Select(entry => BonBonCommand(entry.Title, () => OpenBonBon(entry.Url))).ToList() : [],
+        BonBonPanel.Contents => [PageList(document?.Contents ?? [], "Contents", "This site has no table of contents.")],
         BonBonPanel.Search =>
         [new Goo.Widgets.TextField
         {
+            Handle = siteSearchField,
             Value = siteSearch,
-            Placeholder = "Search this site",
+            Placeholder = "Search this site…",
             AccessibilityName = "Site search",
+            InputOptions = new TextInputOptions(InputPurpose.Search, EnterAction.Search),
             OnChange = (Action<string>)(value => siteSearch = value),
             OnSubmit = (Action<string>)SearchSite
         }.Build()],
-        BonBonPanel.Styles => stylesheetNames.Select(style => BonBonCommand(style, () => ChooseStylesheet(style))).ToList(),
-        BonBonPanel.Bookmarks => [BonBonCommand("Add bookmark", SaveBookmark, disabled: document is null), .. BookmarkButtons()],
-        BonBonPanel.History => history.Select(entry => BonBonCommand(entry.Title, () => OpenBonBon(entry.Url))).ToList(),
-        BonBonPanel.Find =>
-        [new Goo.Widgets.TextField
+        BonBonPanel.Styles => [new Container
         {
-            Handle = findField,
-            Value = findText,
-            Placeholder = "Find in page",
-            AccessibilityName = "Find in page",
-            OnChange = (Action<string>)(value =>
-            {
-                findText = value;
-                findStatus = "";
-                findIndex = -1;
-            }),
-            OnSubmit = (Action<string>)(_ => FindMatch(1))
-        }.Build(), new Text { Content = findStatus }],
+            FlexDirection = FlexDirection.Row, FlexWrap = FlexWrap.Wrap, Gap = 4,
+            Children = stylesheetNames.Select(style => BonBonCommand(style, () => ChooseStylesheet(style),
+                string.Equals(style, currentStylesheet, StringComparison.OrdinalIgnoreCase))).ToList()
+        }],
+        BonBonPanel.Bookmarks => [BonBonCommand("Add Bookmark", SaveBookmark, disabled: document is null),
+            PageList(BookmarkEntries(), "Bookmarks", "Use Add Bookmark or Ctrl+D to save the current page.")],
+        BonBonPanel.History => [PageList(history, "History", "Pages you visit in BonBon mode appear here.")],
+        BonBonPanel.Find =>
+        [new Container
+        {
+            FlexDirection = FlexDirection.Row, AlignItems = AlignItems.Center, Gap = 4,
+            Children =
+            [
+                new TextField
+                {
+                    Handle = findField,
+                    Value = findText,
+                    Placeholder = "Find text…",
+                    AccessibilityName = "Find in page",
+                    InputOptions = new TextInputOptions(InputPurpose.Search, EnterAction.Search),
+                    Style = new Style { FlexGrow = 1, MinWidth = 0 },
+                    OnChange = (Action<string>)(value =>
+                    {
+                        findText = value;
+                        findStatus = "";
+                        findIndex = -1;
+                    }),
+                    OnSubmit = (Action<string>)(_ => FindMatch(1))
+                }.Build(),
+                new Text { Content = findStatus, Class = "browser-help", Accessibility = new Accessibility
+                    { Role = AccessibilityRole.Status, Live = AccessibilityLive.Polite } },
+                Button("↑", "Previous match", () => FindMatch(-1), string.IsNullOrWhiteSpace(findText)),
+                Button("↓", "Next match", () => FindMatch(1), string.IsNullOrWhiteSpace(findText))
+            ]
+        }],
         BonBonPanel.Context when document is not null =>
         [.. selectedLink is { } link ? new[]
         {
@@ -145,25 +206,63 @@ internal sealed partial class BrowserWindow
         _ => []
     };
 
+    private string PanelTitle() => bonBonPanel switch
+    {
+        BonBonPanel.Find => "Find in Page",
+        BonBonPanel.Search => "Site Search",
+        BonBonPanel.Context => "Page Actions",
+        _ => bonBonPanel.ToString()
+    };
+
+    private Blob PageList(IReadOnlyList<ContentsLink> entries, string name, string empty)
+    {
+        if (entries.Count == 0)
+            return new Text { Content = empty, Class = "browser-help" };
+
+        var items = entries.Select((entry, index) => new ListViewItem(
+            index.ToString(System.Globalization.CultureInfo.InvariantCulture), entry.Title)).ToArray();
+        void Open(string id) => OpenBonBon(entries[int.Parse(id, System.Globalization.CultureInfo.InvariantCulture)].Url);
+        return new ListView
+        {
+            Items = items, AccessibilityName = name, RowHeight = 34,
+            Style = new Style { Height = Math.Min(Math.Clamp(Host.Size.Height * .27, 68, 136), 34 * entries.Count) },
+            OnSelect = (Action<string>)Open, OnInvoke = (Action<string>)Open
+        }.Build();
+    }
+
+    private void OpenFind()
+    {
+        if (info?.Url is null)
+            return;
+        bonBonPanel = BonBonPanel.Find;
+        findField.SelectText(0, findText.Length);
+        Rebuild();
+    }
+
+    private void OpenSiteSearch()
+    {
+        TogglePanel(BonBonPanel.Search);
+        if (bonBonPanel == BonBonPanel.Search)
+            siteSearchField.SelectText(0, siteSearch.Length);
+    }
+
+    private void ClosePanel()
+    {
+        bonBonPanel = BonBonPanel.None;
+        viewport.Focus();
+        Rebuild();
+    }
+
     private bool BonBonShortcut(Key key, KeyModifiers modifiers)
     {
-        if (!BonBonMode)
-            return false;
-
-        if (key == Key.D && modifiers == KeyModifiers.Ctrl && info?.BonBon is not null)
+        if (BonBonMode && key == Key.D && modifiers == KeyModifiers.Ctrl && info?.BonBon is not null)
             SaveBookmark();
-        else if (key == Key.F && modifiers == KeyModifiers.Ctrl && info?.BonBon is not null)
-        {
-            bonBonPanel = BonBonPanel.Find;
-            findField.SelectText(0, findText.Length);
-        }
+        else if (key == Key.F && modifiers == KeyModifiers.Ctrl && info?.Url is not null)
+            OpenFind();
         else if (bonBonPanel == BonBonPanel.Find && key == Key.Enter && modifiers == KeyModifiers.Shift)
             FindMatch(-1);
         else if (bonBonPanel != BonBonPanel.None && key == Key.Escape && !Loading)
-        {
-            bonBonPanel = BonBonPanel.None;
-            viewport.Focus();
-        }
+            ClosePanel();
         else
             return false;
 
@@ -247,7 +346,11 @@ internal sealed partial class BrowserWindow
         OpenAddress(url, markdown: true);
     }
 
-    private void TogglePanel(BonBonPanel panel) => bonBonPanel = bonBonPanel == panel ? BonBonPanel.None : panel;
+    private void TogglePanel(BonBonPanel panel)
+    {
+        bonBonPanel = bonBonPanel == panel ? BonBonPanel.None : panel;
+        Rebuild();
+    }
 
     private void SearchSite(string query)
     {
@@ -286,9 +389,9 @@ internal sealed partial class BrowserWindow
             history.RemoveAt(100);
     }
 
-    private IEnumerable<Blob> BookmarkButtons() => bookmarks.Where(entry => Uri.TryCreate(entry.Key, UriKind.Absolute, out var uri) &&
+    private IReadOnlyList<ContentsLink> BookmarkEntries() => bookmarks.Where(entry => Uri.TryCreate(entry.Key, UriKind.Absolute, out var uri) &&
             BonBonDocument.WebUri(uri) is not null)
-        .Select(entry => BonBonCommand(entry.Value, () => OpenBonBon(new Uri(entry.Key))));
+        .Select(entry => new ContentsLink(new Uri(entry.Key), entry.Value)).ToArray();
 
     private void OpenBookmarks()
     {
@@ -311,7 +414,11 @@ internal sealed partial class BrowserWindow
         {
             BonBonProfile.Shared.SaveBookmark(document.Url.AbsoluteUri, document.Title);
             var saved = BonBonProfile.Shared.Settings().Bookmarks;
-            Post(() => bookmarks = saved);
+            Post(() =>
+            {
+                bookmarks = saved;
+                ShowNotice("Bookmark saved");
+            });
         });
     }
 
@@ -433,9 +540,11 @@ internal sealed partial class BrowserWindow
         RunBackground(_ =>
         {
             var styles = BonBonProfile.Shared.Stylesheets();
+            var selected = BonBonProfile.Shared.Settings().Stylesheet;
             Post(() =>
             {
                 stylesheetNames = styles;
+                currentStylesheet = selected;
                 bonBonPanel = BonBonPanel.Styles;
             });
         });

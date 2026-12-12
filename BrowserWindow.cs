@@ -15,10 +15,13 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
     private PageInfo? info;
     private string address = "";
     private string? error;
+    private string? notice;
+    private WindowTimer? noticeTimer;
     private bool editingAddress;
     private CancellationTokenSource? navigation;
     private bool pointerOverPage;
     private bool hasRequestedPage;
+    private bool focusPageOnCommit;
     private bool IsActive => tabs?.IsActive(this) ?? true;
     public string TabTitle { get; private set; } = "New tab";
 
@@ -32,6 +35,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         BonBonMode = markdown;
         if (startupAddress is not null)
             Navigate(startupAddress);
+        else if (IsActive)
+            addressField.Focus();
     }
 
     protected override void Unmounting()
@@ -72,10 +77,27 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Width = Length.Percent(100),
         Height = Length.Percent(100),
         Class = "browser-surface",
-        Children = [Toolbar(), .. BonBonControls(), .. ErrorContent(), Viewport()]
+        Children = [Toolbar(), .. BonBonControls(), .. StatusContent(), Viewport()]
     };
 
-    private IEnumerable<Blob> ErrorContent() => error is null ? [] : [ErrorBar(error)];
+    private IEnumerable<Blob> StatusContent()
+    {
+        if (error is not null)
+            yield return ErrorBar(error);
+        else if (notice is not null)
+            yield return new Text
+            {
+                Key = "notice", Content = notice, Class = "browser-help",
+                Accessibility = new Accessibility { Role = AccessibilityRole.Status, Live = AccessibilityLive.Polite }
+            };
+    }
+
+    private void ShowNotice(string message)
+    {
+        notice = message;
+        noticeTimer?.Dispose();
+        noticeTimer = After(TimeSpan.FromSeconds(3), () => notice = null);
+    }
 
     private Container Toolbar() => new()
     {
@@ -83,6 +105,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         FlexDirection = FlexDirection.Row,
         AlignItems = AlignItems.Center,
         Class = "browser-toolbar",
+        Accessibility = new Accessibility { Name = "Browser navigation", Busy = Loading },
         Children =
         [
             Button("←", "Back", Back, navigation is not null || info?.CanGoBack != true),
@@ -93,14 +116,16 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             {
                 Handle = addressField,
                 Value = address,
-                Placeholder = "Enter a web address",
+                Placeholder = "Enter a web address…",
                 AccessibilityName = "Address",
+                InputOptions = new TextInputOptions(InputPurpose.Url, EnterAction.Go),
                 Style = new Style { FlexGrow = 1, MinWidth = 0 },
                 OnChange = (Action<string>)EditAddress,
                 OnSubmit = (Action<string>)Navigate
             }.Build(),
-            Button("Go", "Go to address", () => Navigate(address), variant: ButtonVariant.Primary),
-            BonBonButton()
+            Button("Go", "Go to address", () => Navigate(address), Loading || string.IsNullOrWhiteSpace(address), ButtonVariant.Primary),
+            BonBonButton(),
+            BrowserMenu()
         ]
     };
 
@@ -122,11 +147,26 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         }
     }.Build();
 
-    private static Container ErrorBar(string message) => new()
+    private Container ErrorBar(string message) => new()
     {
         Key = "error",
         Class = "browser-error",
-        Children = [new Text { Content = message, Class = "browser-error-text" }]
+        FlexDirection = FlexDirection.Row,
+        AlignItems = AlignItems.Center,
+        Children =
+        [
+            new Text
+            {
+                Content = message,
+                Class = "browser-error-text",
+                FlexGrow = 1,
+                MinWidth = 0,
+                TextMaxLines = 3,
+                TextTrimming = TextTrimming.Ellipsis,
+                Accessibility = new Accessibility { Role = AccessibilityRole.Alert, Live = AccessibilityLive.Polite }
+            },
+            Button("×", "Dismiss message", () => error = null)
+        ]
     };
 
     private Container Viewport() => new()
@@ -136,6 +176,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         FlexGrow = 1,
         MinHeight = 0,
         Focusable = true,
+        TabStop = info?.Url is not null,
         AccessibilityName = "Web page",
         Class = "browser-surface",
         Cursor = pointerOverPage ? WebCursor(info?.Cursor) : Cursor.Default,
@@ -167,7 +208,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         [new Goo.Image { Source = page!.Image, Fit = ContentFit.Fill, Width = Length.Percent(100), Height = Length.Percent(100) }]
     };
 
-    private static Container StartPage() => new()
+    private Container StartPage() => new()
     {
         Width = Length.Percent(100),
         Height = Length.Percent(100),
@@ -176,8 +217,14 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Class = "browser-start",
         Children =
         [
-            new Text { Content = "Halawa", Class = "browser-start-title" },
-            new Text { Content = "Enter a web address to begin.", Class = "browser-start-caption" }
+            new Text { Content = "Halawa", Class = "browser-start-title", TextAlign = TextAlign.Center },
+            new Text
+            {
+                Content = Loading ? "Loading…" : "Enter a web address or press Ctrl+L.",
+                Class = "browser-start-caption",
+                TextAlign = TextAlign.Center,
+                Accessibility = new Accessibility { Role = AccessibilityRole.Status, Live = AccessibilityLive.Polite }
+            }
         ]
     };
 
@@ -205,11 +252,12 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         UpdateBonBon(next);
         if (next.Url is not null)
         {
-            if (next.Url != info?.Url)
+            var changedAddress = next.Url != info?.Url;
+            if (changedAddress)
                 error = null;
             if (next.BonBon?.Warning is { } warning)
                 error = warning;
-            if (!editingAddress)
+            if (changedAddress && !editingAddress)
                 address = next.Url;
         }
 
@@ -233,6 +281,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
 
     private void Navigate(string text)
     {
+        if (Loading)
+            return;
         var input = text.Trim();
         if (input.Length == 0)
             return;
@@ -244,7 +294,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (!Uri.TryCreate(candidate, UriKind.Absolute, out var url) ||
             url.Scheme is not ("http" or "https") || url.Host.Length == 0 || url.UserInfo.Length != 0)
         {
-            ShowError("Enter a valid HTTP or HTTPS address.");
+            ShowError("Enter a web address such as https://example.com/.");
+            addressField.Focus();
             return;
         }
 
@@ -257,8 +308,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         var target = markdown ? page!.BonBon.Open(url, source) : url.AbsoluteUri;
         if (RunNavigation((session, token) => session.NavigateAsync(target, token)))
         {
-            address = markdown ? url.AbsoluteUri : info?.Url ?? url.AbsoluteUri;
-            viewport.Focus();
+            address = url.AbsoluteUri;
+            focusPageOnCommit = addressField.IsFocused;
         }
     }
 
@@ -306,11 +357,14 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(request.Token, token);
             var loaded = false;
+            string? committed = null;
             try
             {
                 linked.Token.ThrowIfCancellationRequested();
                 var result = await navigate(session, linked.Token);
                 loaded = result.IsOk;
+                if (loaded)
+                    committed = page.BonBon.Address(result.Value.Url)?.AbsoluteUri;
                 if (result.IsErr && !ExpectedBonBonResult(result.Error.Message))
                     Post(() => ShowError(result.Error.Message));
             }
@@ -320,6 +374,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
                 {
                     navigation = null;
                     request.Dispose();
+                    if (loaded && committed is not null && !editingAddress)
+                        address = committed;
+                    if (focusPageOnCommit && loaded && IsActive && addressField.IsFocused && !editingAddress)
+                        viewport.Focus();
+                    focusPageOnCommit = false;
                     if (!loaded && info?.Url is null)
                         StopFrameTimer();
                 });
@@ -332,6 +391,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         }
 
         error = null;
+        notice = null;
         editingAddress = false;
         navigation = request;
         hasRequestedPage = true;
