@@ -11,6 +11,9 @@ internal sealed partial class BrowserWindow
 {
     private bool BonBonMode;
     private BonBonPanel bonBonPanel;
+    private readonly Dictionary<DateOnly, Uri> calendarDays = [];
+    private DateOnly? selectedDay;
+    private DateOnly calendarMonth;
     private IReadOnlyList<string> stylesheetNames = [];
     private string siteSearch = "";
     private string? currentStylesheet;
@@ -99,6 +102,8 @@ internal sealed partial class BrowserWindow
             OpenAddress(url, BonBonMode);
     }
 
+    private bool CalendarBesidePage => bonBonPanel == BonBonPanel.Calendar && Host.Size.Width >= 850;
+
     private IEnumerable<Blob> BonBonControls()
     {
         var document = info?.BonBon;
@@ -118,13 +123,15 @@ internal sealed partial class BrowserWindow
                     .. document?.Next is null ? [] : new[] { BonBonCommand("Next Page", () => OpenBonBon(document.Next)) },
                     .. document?.Contents is not { Count: > 0 } ? [] : new[]
                         { BonBonCommand("Contents", () => TogglePanel(BonBonPanel.Contents), bonBonPanel == BonBonPanel.Contents) },
+                    .. calendarDays.Count == 0 ? [] : new[]
+                        { BonBonCommand("Calendar", () => TogglePanel(BonBonPanel.Calendar), bonBonPanel == BonBonPanel.Calendar) },
                     .. document?.Search is null ? [] : new[] { BonBonCommand("Site Search", OpenSiteSearch, bonBonPanel == BonBonPanel.Search) },
                     BonBonCommand("Styles", OpenStyles, bonBonPanel == BonBonPanel.Styles)
                 ]
             };
         }
 
-        if (bonBonPanel != BonBonPanel.None)
+        if (bonBonPanel != BonBonPanel.None && !CalendarBesidePage)
             yield return new Container
             {
                 Key = "bonbon-panel",
@@ -149,6 +156,18 @@ internal sealed partial class BrowserWindow
     private IList<Blob> PanelContents(BonBonPageInfo? document) => bonBonPanel switch
     {
         BonBonPanel.Contents => [PageList(document?.Contents ?? [], "Contents", "This site has no table of contents.")],
+        BonBonPanel.Calendar when calendarDays.Count > 0 => [new Goo.Widgets.Calendar
+        {
+            AccessibilityName = "Browse posts by date",
+            Value = selectedDay,
+            Month = calendarMonth,
+            Minimum = calendarDays.Keys.Min(),
+            Maximum = calendarDays.Keys.Max(),
+            IsDateDisabled = day => !calendarDays.ContainsKey(day),
+            OnMonthChange = (Action<DateOnly>)(month => calendarMonth = month),
+            OnChange = (Action<DateOnly>)(day => OpenBonBon(calendarDays.GetValueOrDefault(day))),
+            Style = new Style { Width = 300, FlexShrink = 0, AlignSelf = AlignSelf.Start }
+        }.Build()],
         BonBonPanel.Search =>
         [new Goo.Widgets.TextField
         {
@@ -360,6 +379,24 @@ internal sealed partial class BrowserWindow
 
     private void UpdateBonBon(PageInfo next)
     {
+        if (next.BonBon != info?.BonBon)
+        {
+            calendarDays.Clear();
+            selectedDay = null;
+            if (next.BonBon is { Contents: { } contents } current)
+            {
+                foreach (var entry in contents)
+                {
+                    if (entry.Date is not { } day)
+                        continue;
+                    calendarDays.TryAdd(day, entry.Url);
+                    if (entry.Url == current.Url)
+                        selectedDay = day;
+                }
+                if (calendarDays.Count > 0)
+                    calendarMonth = selectedDay ?? calendarDays.Keys.Max();
+            }
+        }
         if (next.Url != info?.Url || (next.BonBon is null) != (info?.BonBon is null))
         {
             BonBonMode = next.BonBon is not null;
@@ -495,6 +532,9 @@ internal sealed partial class BrowserWindow
         switch (action.Kind)
         {
             case BonBonActionKind.Error:
+                bonBonNavigationFailed = true;
+                if (!editingAddress && action.Url is { } attempted)
+                    address = attempted.AbsoluteUri;
                 ShowError(action.Message ?? "BonBon could not open this page.");
                 break;
             case BonBonActionKind.OpenExternal when action.Url is { } external:
@@ -567,5 +607,5 @@ internal sealed partial class BrowserWindow
         Process.Start(new ProcessStartInfo(BonBonProfile.Shared.Folder) { UseShellExecute = true });
     });
 
-    private enum BonBonPanel { None, Contents, Search, Styles, Bookmarks, History, Find, Context }
+    private enum BonBonPanel { None, Contents, Calendar, Search, Styles, Bookmarks, History, Find, Context }
 }

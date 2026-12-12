@@ -9,7 +9,7 @@ internal sealed class BonBonProfile
 
     private static readonly IReadOnlyDictionary<string, string> Styles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
-        ["basic"] = "body{font:17px/1.65 system-ui,sans-serif;background:#fbfcfd;color:#202933}",
+        ["reader"] = "body{font:18px/1.65 system-ui,sans-serif;background:#fbfcfd;color:#202933}",
         ["book"] = "body{font:20px/1.7 Georgia,serif;background:#faf5e7;color:#352c21}.page{max-width:38rem}",
         ["classic"] = "body{font:18px/1.55 'Times New Roman',serif;background:#fff;color:#171717}a{text-decoration:underline}",
         ["mono"] = "body{font:16px/1.6 Consolas,monospace;background:#f2f4f2;color:#172a22}",
@@ -87,7 +87,7 @@ internal sealed class BonBonProfile
         var name = Settings().Stylesheet;
         var available = Stylesheets().FirstOrDefault(style => style.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (available is null)
-            return CommonCss + Styles["basic"];
+            return CommonCss + Styles["reader"];
         return await File.ReadAllTextAsync(Path.Combine(StyleFolder, available + ".css"), token);
     }
 
@@ -126,7 +126,7 @@ internal sealed class BonBonProfile
 
 internal sealed record BonBonSettings
 {
-    public string Stylesheet { get; init; } = "basic";
+    public string Stylesheet { get; init; } = "reader";
     public string? UrlUserCss { get; init; }
     public string? UrlForNewPost { get; init; } = "https://chat.bonbon.md/";
     public string? BlogsDomain { get; init; } = "bonbon.md";

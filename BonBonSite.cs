@@ -15,20 +15,27 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
     public async Task<SiteInfo> GetAsync(Uri page, CancellationToken token)
     {
         var origin = new Uri(page.GetLeftPart(UriPartial.Authority));
-        var folder = new Uri(page, ".");
-        var root = await GetFolderAsync(origin, token);
-        if (folder.AbsolutePath == "/")
-            return root;
-
-        var local = await GetFolderAsync(folder, token);
-        return local with
+        // Bound discovery for arbitrarily deep URLs. Keep the collection root and
+        // the nearest folders, then apply overrides from broadest to narrowest.
+        var folders = new Stack<Uri>();
+        for (var folder = new Uri(page, "."); folder != origin && folders.Count < 8; folder = new Uri(folder, "../"))
+            folders.Push(folder);
+        if (folders.Count == 8)
         {
-            Contents = local.Contents.Count > 0 ? local.Contents : root.Contents,
-            Search = local.Search ?? root.Search,
-            UpdateSocket = local.UpdateSocket ?? root.UpdateSocket,
-            Mirror = local.Mirror ?? root.Mirror,
-            Base = local.Mirror is null ? root.Base : local.Base
-        };
+            var collection = new Uri(origin, "./" + page.Segments[1]);
+            if (collection != folders.Peek())
+                folders.Push(collection);
+        }
+        folders.Push(origin);
+        var levels = await Task.WhenAll(folders.Select(folder => GetFolderAsync(folder, token)));
+        return levels.Aggregate((parent, local) => local with
+        {
+            Contents = local.Contents.Count > 0 ? local.Contents : parent.Contents,
+            Search = local.Search ?? parent.Search,
+            UpdateSocket = local.UpdateSocket ?? parent.UpdateSocket,
+            Mirror = local.Mirror ?? parent.Mirror,
+            Base = local.Mirror is null ? parent.Base : local.Base
+        });
     }
 
     private Task<SiteInfo> GetFolderAsync(Uri folder, CancellationToken token) => sites.GetOrAdd(folder,
@@ -114,12 +121,25 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
                     retry |= included.Retry;
                 }
                 else
-                    links.Add(new ContentsLink(target, (string?)node.Attribute("text") ?? target.AbsolutePath));
+                    links.Add(new ContentsLink(target, (string?)node.Attribute("text") ?? target.AbsolutePath, CalendarDate(node)));
             }
             return (links, retry);
         }
         catch (XmlException) { return ([], false); }
         catch (Exception error) when (IsTransient(error, token)) { return ([], true); }
+    }
+
+    private static DateOnly? CalendarDate(XElement node)
+    {
+        if ((string?)node.Attribute("type") != "calendarDay")
+            return null;
+        var month = node.Ancestors().FirstOrDefault(parent => (string?)parent.Attribute("type") == "calendarMonth");
+        var year = month?.Ancestors().FirstOrDefault(parent => (string?)parent.Attribute("type") == "calendarYear");
+        if (int.TryParse((string?)year?.Attribute("name"), out var y) && y is >= 1 and <= 9999 &&
+            int.TryParse((string?)month?.Attribute("name"), out var m) && m is >= 1 and <= 12 &&
+            int.TryParse((string?)node.Attribute("name"), out var d) && d >= 1 && d <= DateTime.DaysInMonth(y, m))
+            return new DateOnly(y, m, d);
+        return null;
     }
 
     private static bool IsTransient(HttpStatusCode status) =>
@@ -170,7 +190,7 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
     public static Uri WithoutFragment(Uri uri) => new UriBuilder(uri) { Fragment = "" }.Uri;
 }
 
-internal sealed record ContentsLink(Uri Url, string Title);
+internal sealed record ContentsLink(Uri Url, string Title, DateOnly? Date = null);
 
 internal sealed record SiteInfo(Uri Base, IReadOnlyList<ContentsLink> Contents, Uri? Search, Uri? UpdateSocket, Uri? Mirror)
 {

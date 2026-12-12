@@ -190,7 +190,7 @@ internal sealed partial class BonBonTransport : DelegatingHandler
             if (fallback is not null && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
                 return await ReadPageAsync(route, fallback, kind, null, token);
 
-            var reason = $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd();
+            var reason = await ErrorMessageAsync(response, token);
             action(new BonBonAction(BonBonActionKind.Error, requested, reason));
             return Empty();
         }
@@ -259,6 +259,52 @@ internal sealed partial class BonBonTransport : DelegatingHandler
         var size = response.Content.Headers.ContentLength is { } length ? $"<p>{length:N0} bytes</p>" : "";
         return await BuildAsync(route, new(actual, title),
             $"<h1>{Encode(title)}</h1>{size}<p><a href=\"{Encode(Route("download", actual).AbsoluteUri)}\">Download</a></p>", token);
+    }
+
+    internal static async Task<string> ErrorMessageAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        var reason = $"{(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd();
+        var status = $"HTTP {reason}";
+        var media = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        if (media is not (null or "text/plain" or "text/markdown" or "text/html" or "application/problem+json" or "application/json"))
+            return status;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var text = await BonBonDocument.ReadTextAsync(response.Content, 32_768, timeout.Token);
+            if (media == "text/html")
+            {
+                var doc = new AngleSharp.Html.Parser.HtmlParser().ParseDocument(text);
+                foreach (var element in doc.QuerySelectorAll("script,style,noscript"))
+                    element.Remove();
+                text = doc.Body?.TextContent.Trim() is { Length: > 0 } body ? body : doc.Title ?? "";
+            }
+            else if (media is "application/problem+json" or "application/json")
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(text);
+                text = "";
+                foreach (var key in new[] { "detail", "message", "error", "title" })
+                    if (json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                        json.RootElement.TryGetProperty(key, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String)
+                    {
+                        text = value.GetString()!;
+                        break;
+                    }
+            }
+            text = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (text.StartsWith(reason, StringComparison.OrdinalIgnoreCase))
+                text = text[reason.Length..].TrimStart(' ', '-', ':');
+            if (text.Length > 320)
+                text = text[..320] + "…";
+            return text.Length == 0 ? status : $"{status} — {text}";
+        }
+        catch (Exception error) when (error is IOException or HttpRequestException or System.Text.Json.JsonException ||
+            error is OperationCanceledException && !token.IsCancellationRequested)
+        {
+            return status;
+        }
     }
 
     private (string Html, BonBonPageInfo Info) RenderWithHandler(Uri route, Uri requested, Uri actual,

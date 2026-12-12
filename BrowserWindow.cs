@@ -22,6 +22,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
     private bool pointerOverPage;
     private bool hasRequestedPage;
     private bool focusPageOnCommit;
+    private bool bonBonNavigationFailed;
     private bool IsActive => tabs?.IsActive(this) ?? true;
     public string TabTitle { get; private set; } = "New tab";
 
@@ -77,7 +78,13 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Width = Length.Percent(100),
         Height = Length.Percent(100),
         Class = "browser-surface",
-        Children = [Toolbar(), .. BonBonControls(), .. StatusContent(), Viewport()]
+        Children = [Toolbar(), .. BonBonControls(), .. StatusContent(), new Container
+        {
+            FlexDirection = FlexDirection.Row,
+            FlexGrow = 1,
+            MinHeight = 0,
+            Children = [Viewport(), .. CalendarBesidePage ? PanelContents(info?.BonBon) : []]
+        }]
     };
 
     private IEnumerable<Blob> StatusContent()
@@ -174,6 +181,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Key = "viewport",
         Handle = viewport,
         FlexGrow = 1,
+        MinWidth = 0,
+        FlexBasis = 0,
         MinHeight = 0,
         Focusable = true,
         TabStop = info?.Url is not null,
@@ -374,9 +383,10 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
                 {
                     navigation = null;
                     request.Dispose();
-                    if (loaded && committed is not null && !editingAddress)
+                    // Starling can return the previous page as a successful result for a 204.
+                    if (loaded && committed is not null && !editingAddress && !bonBonNavigationFailed)
                         address = committed;
-                    if (focusPageOnCommit && loaded && IsActive && addressField.IsFocused && !editingAddress)
+                    if (focusPageOnCommit && loaded && !bonBonNavigationFailed && IsActive && addressField.IsFocused && !editingAddress)
                         viewport.Focus();
                     focusPageOnCommit = false;
                     if (!loaded && info?.Url is null)
@@ -393,6 +403,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         error = null;
         notice = null;
         editingAddress = false;
+        bonBonNavigationFailed = false;
         navigation = request;
         hasRequestedPage = true;
         if (IsActive)

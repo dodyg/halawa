@@ -20,6 +20,8 @@ dotnet publish -c Release -r win-arm64 --self-contained false
 
 NuGet restores Starling's prerelease font dependency from the Six Labors feed listed in `NuGet.config`.
 
+Run the offline TUnit regression suite with `dotnet run --project tests/Halawa.Tests.csproj`.
+
 ## Browse
 
 Enter an HTTP or HTTPS address in the toolbar. Addresses without a scheme use HTTPS. Tabs have separate page sessions with back and forward history, reload and stop, scrolling, keyboard input, and plain-text copy, cut, and paste.
@@ -36,6 +38,8 @@ Enter an HTTP or HTTPS address in the toolbar. Addresses without a scheme use HT
 | `Ctrl+F` | Find text in the current page |
 
 ## BonBon
+
+Use **Calendar** to browse published dates on sites with dated OPML entries. **Reader** is the default stylesheet for new profiles. Existing profiles keep their selected stylesheet. See [COMPLIANCE.md](COMPLIANCE.md) for verified behavior and remaining gaps.
 
 Halawa opens `.md` and `.markdown` addresses in BonBon mode. Choose **BonBon** in the toolbar to use the reader for an address without a Markdown extension. Try `https://dave.writersweb.org/worknotes.md`.
 
