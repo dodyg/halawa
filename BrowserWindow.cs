@@ -1,0 +1,462 @@
+using Goo;
+using Goo.Widgets;
+using Starling.Common;
+using Starling.Engine;
+
+namespace Halawa;
+
+internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDisposable
+{
+    private readonly ElementHandle addressField = new();
+    private readonly ElementHandle viewport = new();
+    private BrowserPage? page;
+    private Task worker = Task.CompletedTask;
+    private WindowTimer? frameTimer;
+    private PageInfo? info;
+    private string address = "";
+    private string? error;
+    private bool editingAddress;
+    private CancellationTokenSource? navigation;
+    private bool pointerOverPage;
+
+    protected override void Mounted()
+    {
+        page = new BrowserPage(next => Post(() => ApplyPageInfo(next)), message => Post(() => ShowError(message)));
+        Run(token => worker = page.RunAsync(token));
+        Host.PreviewKeyPressed += BrowserShortcut;
+        Host.FocusChanged += WindowFocusChanged;
+        if (startupAddress is not null)
+            Navigate(startupAddress);
+    }
+
+    protected override void Unmounting()
+    {
+        Host.PreviewKeyPressed -= BrowserShortcut;
+        Host.FocusChanged -= WindowFocusChanged;
+        StopFrameTimer();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await worker;
+        page?.Image.Dispose();
+        navigation?.Dispose();
+    }
+
+    private bool Loading => navigation is not null || info?.Loading == true;
+
+    protected override Blob Build() => new Container
+    {
+        Width = Length.Percent(100),
+        Height = Length.Percent(100),
+        Class = "browser-surface",
+        Children = error is null ? [Toolbar(), Viewport()] : [Toolbar(), ErrorBar(error), Viewport()]
+    };
+
+    private Container Toolbar() => new()
+    {
+        Key = "toolbar",
+        FlexDirection = FlexDirection.Row,
+        AlignItems = AlignItems.Center,
+        Class = "browser-toolbar",
+        Children =
+        [
+            Button("←", "Back", Back, navigation is not null || info?.CanGoBack != true),
+            Button("→", "Forward", Forward, navigation is not null || info?.CanGoForward != true),
+            Button(Loading ? "×" : "↻", Loading ? "Stop loading" : "Reload", ReloadOrStop,
+                !Loading && info?.Url is null),
+            new TextField
+            {
+                Handle = addressField,
+                Value = address,
+                Placeholder = "Enter a web address",
+                AccessibilityName = "Address",
+                Style = new Style { FlexGrow = 1, MinWidth = 0 },
+                OnChange = (Action<string>)EditAddress,
+                OnSubmit = (Action<string>)Navigate
+            }.Build(),
+            Button("Go", "Go to address", () => Navigate(address), variant: ButtonVariant.Primary)
+        ]
+    };
+
+    private static Blob Button(string text, string name, Action action, bool disabled = false,
+        ButtonVariant variant = ButtonVariant.Ghost) => new ActionButton
+    {
+        Content = text,
+        AccessibilityName = name,
+        Variant = variant,
+        Disabled = disabled,
+        OnClick = action,
+        Style = new Style
+        {
+            Width = variant == ButtonVariant.Primary ? 48 : 36,
+            FlexShrink = 0,
+            Padding = 0,
+            JustifyContent = JustifyContent.Center,
+            AlignItems = AlignItems.Center
+        }
+    }.Build();
+
+    private static Container ErrorBar(string message) => new()
+    {
+        Key = "error",
+        Class = "browser-error",
+        Children = [new Text { Content = message, Class = "browser-error-text" }]
+    };
+
+    private Container Viewport() => new()
+    {
+        Key = "viewport",
+        Handle = viewport,
+        FlexGrow = 1,
+        MinHeight = 0,
+        Focusable = true,
+        AccessibilityName = "Web page",
+        Class = "browser-surface",
+        Cursor = pointerOverPage ? WebCursor(info?.Cursor) : Cursor.Default,
+        OnFocus = (Action<FocusEvent>)(_ => SetPageFocus(Host.IsFocused)),
+        OnBlur = (Action<FocusEvent>)(_ => SetPageFocus(false)),
+        OnPointerEnter = _ => SetPointerOverPage(true),
+        OnPointerLeave = _ => SetPointerOverPage(false),
+        OnPointerMove = e => { if (CanInteract) page!.Move(e.Position); },
+        OnPointerDown = (Action<PointerEvent>)PointerDown,
+        OnPointerUp = (Action<PointerEvent>)PointerUp,
+        OnPointerCancel = (Action<PointerEvent>)(_ =>
+        {
+            if (info?.Url is not null)
+                page!.Send((session, token) => session.CancelPointerAsync(token));
+        }),
+        OnWheel = Wheel,
+        OnKeyDown = PageKey,
+        OnTextInput = (Action<string>)(text =>
+        {
+            if (CanInteract)
+                page!.Send(async (session, token) =>
+                {
+                    try { await session.TypeTextAsync(text, token); }
+                    // Starling delivers the key events even when the page has no focused text field.
+                    catch (NoTextControlFocusedException) { }
+                });
+        }),
+        Children = info?.Url is null ? [StartPage()] :
+        [new Goo.Image { Source = page!.Image, Fit = ContentFit.Fill, Width = Length.Percent(100), Height = Length.Percent(100) }]
+    };
+
+    private static Container StartPage() => new()
+    {
+        Width = Length.Percent(100),
+        Height = Length.Percent(100),
+        JustifyContent = JustifyContent.Center,
+        AlignItems = AlignItems.Center,
+        Class = "browser-start",
+        Children =
+        [
+            new Text { Content = "Halawa", Class = "browser-start-title" },
+            new Text { Content = "Enter a web address to begin.", Class = "browser-start-caption" }
+        ]
+    };
+
+    private void Tick()
+    {
+        SkipRebuild();
+        UpdateViewport();
+    }
+
+    private void UpdateViewport()
+    {
+        var bounds = viewport.BorderBox;
+        if (bounds.Width >= 1 && bounds.Height >= 1)
+            page!.Frame(new ViewportSize((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height)), Host.PixelScale);
+    }
+
+    private void StopFrameTimer()
+    {
+        frameTimer?.Dispose();
+        frameTimer = null;
+    }
+
+    private void ApplyPageInfo(PageInfo next)
+    {
+        if (next.Url is not null)
+        {
+            if (next.Url != info?.Url)
+                error = null;
+            if (!editingAddress)
+                address = next.Url;
+        }
+
+        info = next;
+        var title = string.IsNullOrWhiteSpace(next.Title) ? "Halawa" : $"{next.Title} — Halawa";
+        if (Host.Title != title)
+            Host.Title = title;
+    }
+
+    private void EditAddress(string text)
+    {
+        address = text;
+        editingAddress = true;
+    }
+
+    private void Navigate(string text)
+    {
+        var input = text.Trim();
+        if (input.Length == 0)
+            return;
+
+        var candidate = input.Contains("://", StringComparison.Ordinal) ? input : $"https://{input}";
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var url) ||
+            url.Scheme is not ("http" or "https") || url.Host.Length == 0 || url.UserInfo.Length != 0)
+        {
+            ShowError("Enter a valid HTTP or HTTPS address.");
+            return;
+        }
+
+        if (RunNavigation((session, token) => session.NavigateAsync(url.AbsoluteUri, token)))
+        {
+            address = info?.Url ?? url.AbsoluteUri;
+            viewport.Focus();
+        }
+    }
+
+    private void Back()
+    {
+        if (info?.CanGoBack == true)
+            RunNavigation((session, token) => session.BackAsync(token));
+    }
+
+    private void Forward()
+    {
+        if (info?.CanGoForward == true)
+            RunNavigation((session, token) => session.ForwardAsync(token));
+    }
+
+    private void ReloadOrStop()
+    {
+        if (Loading)
+        {
+            StopLoading();
+            return;
+        }
+        if (info?.Url is not null)
+            RunNavigation((session, token) => session.ReloadAsync(token));
+    }
+
+    private bool RunNavigation(Func<PageSession, CancellationToken, Task<Result<PageState, RenderError>>> navigate)
+    {
+        if (navigation is not null || page is null)
+            return false;
+
+        UpdateViewport();
+        var request = new CancellationTokenSource();
+        var accepted = page.Send(async (session, token) =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(request.Token, token);
+            var loaded = false;
+            try
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                var result = await navigate(session, linked.Token);
+                loaded = result.IsOk;
+                if (result.IsErr)
+                    Post(() => ShowError(result.Error.Message));
+            }
+            finally
+            {
+                Post(() =>
+                {
+                    navigation = null;
+                    request.Dispose();
+                    if (!loaded && info?.Url is null)
+                        StopFrameTimer();
+                });
+            }
+        });
+        if (!accepted)
+        {
+            request.Dispose();
+            return false;
+        }
+
+        error = null;
+        editingAddress = false;
+        navigation = request;
+        frameTimer ??= Every(33, Tick);
+        Rebuild();
+        return true;
+    }
+
+    private void StopLoading()
+    {
+        if (page?.Stop() != true)
+            navigation?.Cancel();
+    }
+
+    private void ShowError(string message)
+    {
+        if (error == message)
+            return;
+
+        error = message;
+        Rebuild();
+    }
+
+    private bool BrowserShortcut(Key key, KeyModifiers modifiers)
+    {
+        if (key == Key.L && modifiers == KeyModifiers.Ctrl)
+        {
+            addressField.Focus();
+            addressField.SelectText(0, address.Length);
+        }
+        else if (key == Key.F5 || (key == Key.R && modifiers == KeyModifiers.Ctrl))
+            ReloadOrStop();
+        else if (key == Key.Left && modifiers == KeyModifiers.Alt)
+            Back();
+        else if (key == Key.Right && modifiers == KeyModifiers.Alt)
+            Forward();
+        else if (key == Key.Escape && Loading)
+            StopLoading();
+        else if (key == Key.Escape && page?.Stop() == true)
+            return true;
+        else
+            return false;
+
+        return true;
+    }
+
+    private bool CanInteract => info?.Url is not null && navigation is null;
+
+    private void SetPointerOverPage(bool value)
+    {
+        pointerOverPage = value;
+        Rebuild();
+    }
+
+    private void SetPageFocus(bool focused) => page?.Send((session, token) =>
+        session.SetFocusAsync(focused ? PageFocus.Focused : PageFocus.Unfocused, token));
+
+    private void WindowFocusChanged(bool focused) => SetPageFocus(focused && viewport.IsFocused);
+
+    private void PointerDown(PointerEvent e)
+    {
+        if (!CanInteract || ToMouseButton(e.Button) is not { } button)
+            return;
+
+        e.Capture();
+        viewport.Focus();
+        var (point, modifiers) = (e.Position, e.Modifiers);
+        page!.Send((session, token) => session.MouseDownAsync(point.X, point.Y, button,
+            modifiers.HasShift, modifiers.HasCtrl, modifiers.HasAlt, modifiers.HasSuper, token));
+    }
+
+    private void PointerUp(PointerEvent e)
+    {
+        if (!CanInteract || ToMouseButton(e.Button) is not { } button)
+            return;
+
+        var (point, modifiers) = (e.Position, e.Modifiers);
+        page!.Send(async (session, token) =>
+        {
+            var result = await session.MouseUpAsync(point.X, point.Y, button,
+                modifiers.HasShift, modifiers.HasCtrl, modifiers.HasAlt, modifiers.HasSuper, token);
+            if (result.IsErr)
+                Post(() => ShowError(result.Error.Message));
+        });
+    }
+
+    private void Wheel(WheelEvent e)
+    {
+        if (!CanInteract)
+            return;
+
+        e.PreventDefault();
+        var (point, delta) = (e.Position, e.Delta);
+        var horizontal = e.Modifiers.HasShift && delta.X == 0;
+        page!.Send((session, token) => session.ScrollAsync(point.X, point.Y,
+            (horizontal ? -delta.Y : delta.X) * 80, horizontal ? 0 : -delta.Y * 80, token));
+    }
+
+    private bool PageKey(KeyEvent e)
+    {
+        if (!CanInteract || e.IsComposing)
+            return false;
+
+        var modifiers = e.Modifiers;
+        if (modifiers == KeyModifiers.Ctrl && e.Key is Key.C or Key.X or Key.V)
+            return ClipboardKey(e.Key);
+
+        var key = e.Key switch
+        {
+            Key.Left => "ArrowLeft",
+            Key.Right => "ArrowRight",
+            Key.Up => "ArrowUp",
+            Key.Down => "ArrowDown",
+            Key.KeypadEnter => "Enter",
+            Key.Enter or Key.Tab or Key.Backspace or Key.Delete or Key.Escape or Key.Home or Key.End or
+                Key.PageUp or Key.PageDown or Key.Insert or Key.F4 => e.Key.ToString(),
+            Key.Space when modifiers.HasCtrl || modifiers.HasAlt || modifiers.HasShift => " ",
+            >= Key.A and <= Key.Z when modifiers.HasCtrl || modifiers.HasAlt || modifiers.HasSuper =>
+                modifiers.HasShift ? e.Key.ToString() : e.Key.ToString().ToLowerInvariant(),
+            _ => null
+        };
+        return key is not null && page!.Send((session, token) => session.PressKeyAsync(key,
+            modifiers.HasShift, modifiers.HasCtrl, modifiers.HasAlt, modifiers.HasSuper, token));
+    }
+
+    private bool ClipboardKey(Key key)
+    {
+        if (key == Key.V)
+        {
+            var clipboard = Host.Clipboard.ReadText();
+            return page!.Send(async (session, token) =>
+            {
+                if (clipboard.IsSuccess)
+                    session.Clipboard.WriteText(clipboard.Text);
+                else
+                    session.Clipboard.Write([]);
+
+                await session.PressKeyAsync("v", ctrl: true, ct: token);
+            });
+        }
+
+        var character = key == Key.C ? "c" : "x";
+        return page!.Send(async (session, token) =>
+        {
+            var version = session.Clipboard.ChangeCount;
+            await session.PressKeyAsync(character, ctrl: true, ct: token);
+            if (version != session.Clipboard.ChangeCount && session.Clipboard.ReadText() is { } copied)
+                Post(() => Host.Clipboard.WriteText(copied));
+        });
+    }
+
+    private static MouseButton? ToMouseButton(PointerButton button) => button switch
+    {
+        PointerButton.Primary => MouseButton.Primary,
+        PointerButton.Middle => MouseButton.Auxiliary,
+        PointerButton.Secondary => MouseButton.Secondary,
+        _ => null
+    };
+
+    private static Cursor WebCursor(PageCursor? cursor) => cursor switch
+    {
+        PageCursor.Pointer => Cursor.Pointer,
+        PageCursor.Text or PageCursor.VerticalText => Cursor.Text,
+        PageCursor.Crosshair or PageCursor.Cell => Cursor.Crosshair,
+        PageCursor.Move or PageCursor.AllScroll => Cursor.Move,
+        PageCursor.NotAllowed or PageCursor.NoDrop => Cursor.NotAllowed,
+        PageCursor.Wait => Cursor.Wait,
+        PageCursor.Progress => Cursor.Progress,
+        PageCursor.ColResize or PageCursor.EwResize => Cursor.ResizeHorizontal,
+        PageCursor.RowResize or PageCursor.NsResize => Cursor.ResizeVertical,
+        PageCursor.NwseResize => Cursor.ResizeNorthwestSoutheast,
+        PageCursor.NeswResize => Cursor.ResizeNortheastSouthwest,
+        PageCursor.NResize => Cursor.ResizeNorth,
+        PageCursor.EResize => Cursor.ResizeEast,
+        PageCursor.SResize => Cursor.ResizeSouth,
+        PageCursor.WResize => Cursor.ResizeWest,
+        PageCursor.NeResize => Cursor.ResizeNortheast,
+        PageCursor.NwResize => Cursor.ResizeNorthwest,
+        PageCursor.SeResize => Cursor.ResizeSoutheast,
+        PageCursor.SwResize => Cursor.ResizeSouthwest,
+        _ => Cursor.Default
+    };
+}

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <LangVersion>15.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Goo" Version="0.33.1" />
+    <PackageReference Include="Goo.Widgets" Version="0.24.0" />
+    <PackageReference Include="Starling.Engine" Version="0.8.0" />
+  </ItemGroup>
+</Project>
