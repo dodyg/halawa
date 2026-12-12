@@ -24,10 +24,11 @@ internal sealed partial class BonBonTransport
                 pdfs[address] = bytes;
             }
             var body = new StringBuilder($"<h1>{Encode(title)}</h1><p><a href=\"{Encode(Route("download", address).AbsoluteUri)}\">Download PDF</a></p>");
+            var pageUrl = Route("pdf", address).AbsoluteUri;
             for (uint index = 0; index < document.PageCount; index++)
             {
                 using var page = document.GetPage(index);
-                var url = Route("pdf", address).AbsoluteUri + "?page=" + index;
+                var url = pageUrl + "?page=" + index;
                 body.Append($"<figure><img src=\"{Encode(url)}\" loading=\"lazy\" width=\"{(int)page.Size.Width}\" height=\"{(int)page.Size.Height}\" alt=\"Page {index + 1}\"></figure>");
             }
             return await BuildAsync(route, new(address, title), body.ToString(), token, pageClass: "page pdf-page");
@@ -41,7 +42,7 @@ internal sealed partial class BonBonTransport
 
     private async Task<HttpResponseMessage> PdfImageAsync(Uri route, Uri address, CancellationToken token)
     {
-        if (!route.Query.StartsWith("?page=", StringComparison.Ordinal) || !uint.TryParse(route.Query[6..], out var index))
+        if (!route.Query.StartsWith("?page=", StringComparison.Ordinal) || !uint.TryParse(route.Query.AsSpan(6), out var index))
             return new HttpResponseMessage(HttpStatusCode.NotFound);
 
         byte[]? bytes;

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -29,6 +30,9 @@ internal static partial class BonBonDocument
     public static (string Body, IReadOnlyDictionary<string, string> Fields) SplitFrontMatter(string source)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!source.AsSpan().TrimStart('\uFEFF').StartsWith("---", StringComparison.Ordinal))
+            return (source, fields);
+
         using var lines = new StringReader(source.TrimStart('\uFEFF'));
         if (lines.ReadLine()?.TrimEnd() != "---")
             return (source, fields);
@@ -76,6 +80,31 @@ internal static partial class BonBonDocument
         return document.ToHtml(Pipeline);
     }
 
+    internal static string HeadingSlug(ReadOnlySpan<char> text)
+    {
+        // Keep one separator per word boundary, even around punctuation-only words.
+        Span<char> slug = text.Length <= 256 ? stackalloc char[text.Length] : new char[text.Length];
+        var written = 0;
+        var separator = false;
+        foreach (var character in text.Trim())
+        {
+            if (char.IsWhiteSpace(character))
+            {
+                separator = true;
+                continue;
+            }
+            if (separator)
+            {
+                slug[written++] = '-';
+                separator = false;
+            }
+            var lower = char.ToLowerInvariant(character);
+            if (char.IsLetterOrDigit(lower) || lower is '-' or '_')
+                slug[written++] = lower;
+        }
+        return new string(slug[..written]);
+    }
+
     public static string Rewrite(string html, Uri actual, Uri route, Uri? titleLink,
         Func<Uri, string> linkAddress, Func<Uri, string> imageAddress)
     {
@@ -83,8 +112,7 @@ internal static partial class BonBonDocument
         var body = document.Body!;
         foreach (var heading in body.QuerySelectorAll("h1,h2,h3,h4,h5,h6"))
         {
-            var slug = string.Join('-', heading.TextContent.ToLowerInvariant().Split((char[]?)null,
-                StringSplitOptions.RemoveEmptyEntries).Select(word => string.Concat(word.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'))));
+            var slug = HeadingSlug(heading.TextContent);
             if (slug.Length > 0 && document.GetElementById(slug) is null)
                 heading.Id = slug;
         }
@@ -138,7 +166,7 @@ internal static partial class BonBonDocument
         var document = new HtmlParser().ParseDocument(html);
         foreach (var link in document.Head!.QuerySelectorAll("link[rel~=alternate][href]"))
         {
-            if (string.Equals(link.GetAttribute("type")?.Split(';')[0].Trim(), "text/markdown", StringComparison.OrdinalIgnoreCase) &&
+            if (MediaType(link.GetAttribute("type")).Equals("text/markdown", StringComparison.OrdinalIgnoreCase) &&
                 Resolve(actual, link.GetAttribute("href")) is { } address)
                 return address;
         }
@@ -155,12 +183,22 @@ internal static partial class BonBonDocument
     }
 
     public static Uri? WebUri(Uri? uri) => uri is { IsAbsoluteUri: true, Scheme: "http" or "https", UserInfo.Length: 0 } ? uri : null;
-    public static bool IsMarkdown(string media, string extension) => media is "text/markdown" or "text/x-markdown" ||
+    public static ReadOnlySpan<char> MediaType(string? contentType)
+    {
+        var value = contentType.AsSpan();
+        var end = value.IndexOf(';');
+        return (end < 0 ? value : value[..end]).Trim();
+    }
+
+    public static bool IsMarkdown(ReadOnlySpan<char> media, ReadOnlySpan<char> extension) =>
+        media.Equals("text/markdown", StringComparison.OrdinalIgnoreCase) ||
+        media.Equals("text/x-markdown", StringComparison.OrdinalIgnoreCase) ||
         (media is "text/plain" or "application/octet-stream" or "binary/octet-stream" or "") && IsMarkdownExtension(extension);
-    public static bool IsMarkdownExtension(string extension) => extension.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
+    public static bool IsMarkdownExtension(ReadOnlySpan<char> extension) => extension.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
         extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase);
-    public static bool IsHtml(string media, string extension) => media is "text/html" or "application/xhtml+xml" ||
-        (media is "text/plain" or "application/octet-stream" or "") && extension.ToLowerInvariant() is ".html" or ".htm";
+    public static bool IsHtml(string media, ReadOnlySpan<char> extension) => media is "text/html" or "application/xhtml+xml" ||
+        (media is "text/plain" or "application/octet-stream" or "") &&
+        (extension.Equals(".html", StringComparison.OrdinalIgnoreCase) || extension.Equals(".htm", StringComparison.OrdinalIgnoreCase));
     public static bool IsText(string media, string extension) => media.StartsWith("text/", StringComparison.Ordinal) ||
         media.EndsWith("+xml", StringComparison.Ordinal) || media.EndsWith("+json", StringComparison.Ordinal) ||
         media is "application/xml" or "application/json" or "application/javascript" or "application/x-javascript" || TextExtensions.Contains(extension);
@@ -169,36 +207,64 @@ internal static partial class BonBonDocument
 
     public static async Task<string> ReadTextAsync(HttpContent content, int limit, CancellationToken token)
     {
-        var bytes = await ReadBytesAsync(content, limit, token);
+        var bytes = await ReadBufferAsync(content, limit, token);
         Encoding encoding;
         try { encoding = Encoding.GetEncoding(content.Headers.ContentType?.CharSet?.Trim('"') ?? "utf-8"); }
         catch (ArgumentException) { encoding = Encoding.UTF8; }
-        using var reader = new StreamReader(new MemoryStream(bytes), encoding, detectEncodingFromByteOrderMarks: true);
+        token.ThrowIfCancellationRequested();
+        // A BOM may override the declared charset. Keep StreamReader's detection
+        // for those inputs and decode ordinary UTF-8 directly into the result.
+        var data = bytes.AsSpan();
+        if (encoding.CodePage == Encoding.UTF8.CodePage &&
+            data is not ([0xEF, 0xBB, 0xBF, ..] or [0xFE, 0xFF, ..] or [0xFF, 0xFE, ..] or [0, 0, 0xFE, 0xFF, ..]))
+            return encoding.GetString(data);
+
+        using var reader = new StreamReader(new ReadOnlyMemoryStream(bytes), encoding, detectEncodingFromByteOrderMarks: true);
         return await reader.ReadToEndAsync(token);
     }
 
     public static async Task<byte[]> ReadBytesAsync(HttpContent content, int limit, CancellationToken token)
     {
-        if (content.Headers.ContentLength > limit)
+        var output = await ReadBufferAsync(content, limit, token);
+        return output.Count == output.Array!.Length ? output.Array : output.ToArray();
+    }
+
+    private static async Task<ArraySegment<byte>> ReadBufferAsync(HttpContent content, int limit, CancellationToken token)
+    {
+        var length = content.Headers.ContentLength;
+        if (length > limit)
             throw new IOException("This document is too large to display.");
 
         await using var stream = await content.ReadAsStreamAsync(token);
-        using var output = new MemoryStream();
-        var buffer = new byte[16_384];
-        int count;
-        while ((count = await stream.ReadAsync(buffer, token)) != 0)
+        // Read directly into the result for known lengths. Always probe for
+        // additional data because custom content can report an inaccurate size.
+        var bytes = GC.AllocateUninitializedArray<byte>((int)(length ?? 0));
+        var used = await stream.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, token);
+        if (used < bytes.Length)
+            return new(bytes, 0, used);
+
+        var buffer = ArrayPool<byte>.Shared.Rent(16_384);
+        try
         {
-            if (output.Length + count > limit)
-                throw new IOException("This document is too large to display.");
-            output.Write(buffer, 0, count);
+            int count;
+            while ((count = await stream.ReadAsync(buffer.AsMemory(), token)) != 0)
+            {
+                if (count > limit - used)
+                    throw new IOException("This document is too large to display.");
+                if (used + count > bytes.Length)
+                    Array.Resize(ref bytes, Math.Clamp(bytes.Length * 2, used + count, limit));
+                buffer.AsSpan(0, count).CopyTo(bytes.AsSpan(used));
+                used += count;
+            }
+            return new(bytes, 0, used);
         }
-        return output.ToArray();
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
     public static string? ImageType(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) return "image/png";
-        if (bytes.StartsWith(new byte[] { 255, 216, 255 })) return "image/jpeg";
+        if (bytes is [137, 80, 78, 71, 13, 10, 26, 10, ..]) return "image/png";
+        if (bytes is [255, 216, 255, ..]) return "image/jpeg";
         if (bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8)) return "image/gif";
         if (bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBP"u8)) return "image/webp";
         return null;

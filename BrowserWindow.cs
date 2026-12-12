@@ -308,7 +308,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             return;
         }
 
-        var markdown = BonBonMode || BonBonDocument.IsMarkdownExtension(Path.GetExtension(url.AbsolutePath));
+        var markdown = BonBonMode || BonBonDocument.IsMarkdownExtension(Path.GetExtension(url.AbsolutePath.AsSpan()));
         OpenAddress(url, markdown);
     }
 

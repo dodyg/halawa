@@ -302,10 +302,11 @@ internal sealed partial class BrowserWindow
         page?.Send(async (session, token) =>
         {
             var root = await session.GetAccessibilityTreeAsync(token);
-            var matches = FindTextNodes(root, query)
+            var matches = AccessibilityNodes(root, query)
                 .Select(node => (node.Bounds.X, node.Bounds.Y)).Distinct().OrderBy(point => point.Y).ToArray();
-            var match = matches.Length == 0 ? -1 : index < 0 ? direction > 0 ? 0 : matches.Length - 1
-                : (index + direction + matches.Length) % matches.Length;
+            var count = matches.Length;
+            var match = count == 0 ? -1 : index < 0 ? direction > 0 ? 0 : count - 1
+                : (index + direction + count) % count;
             if (match >= 0)
                 await session.ScrollToAsync(0, Math.Max(0, matches[match].Y - 24), token);
 
@@ -314,7 +315,7 @@ internal sealed partial class BrowserWindow
                 if (query != findText.Trim() || bonBonPanel != BonBonPanel.Find)
                     return;
                 findIndex = match;
-                findStatus = match < 0 ? "No matches" : $"{match + 1} of {matches.Length}";
+                findStatus = match < 0 ? "No matches" : $"{match + 1} of {count}";
             });
         });
     }
@@ -326,38 +327,52 @@ internal sealed partial class BrowserWindow
         var root = await session.GetAccessibilityTreeAsync(token);
         bool Contains(AxNode node) => point.X >= node.Bounds.X && point.Y >= node.Bounds.Y &&
             point.X <= node.Bounds.X + node.Bounds.Width && point.Y <= node.Bounds.Y + node.Bounds.Height;
-        var all = AccessibilityNodes(root).ToArray();
-        var link = all.Where(node => node.Role == AxRole.Link && Contains(node)).MinBy(node => node.Bounds.Width * node.Bounds.Height);
-        if (link is null && state.Cursor == PageCursor.Pointer)
+        static double Area(AxNode node) => node.Bounds.Width * node.Bounds.Height;
+
+        AxNode? link = null;
+        AxNode? block = null;
+        foreach (var node in AccessibilityNodes(root))
         {
-            var block = all.Where(node => node.Role is AxRole.Heading or AxRole.Paragraph or AxRole.ListItem && Contains(node))
-                .MinBy(node => node.Bounds.Width * node.Bounds.Height);
-            var links = block is null ? [] : AccessibilityNodes(block).Where(node => node.Role == AxRole.Link).Take(2).ToArray();
-            if (links.Length == 1)
-                link = links[0];
+            if (node.Role == AxRole.Link && Contains(node) && (link is null || Area(node) < Area(link)))
+                link = node;
+            else if (link is null && state.Cursor == PageCursor.Pointer &&
+                node.Role is AxRole.Heading or AxRole.Paragraph or AxRole.ListItem &&
+                Contains(node) && (block is null || Area(node) < Area(block)))
+                block = node;
+        }
+        if (link is null && block is not null)
+        {
+            foreach (var node in AccessibilityNodes(block))
+            {
+                if (node.Role != AxRole.Link)
+                    continue;
+                if (link is not null)
+                    return null; // Multiple links make the block ambiguous.
+                link = node;
+            }
         }
         return page?.BonBon.ResolveLink(link?.Element?.GetAttribute("href"));
     }
 
-    private static IEnumerable<AxNode> AccessibilityNodes(AxNode root)
+    internal static IEnumerable<AxNode> AccessibilityNodes(AxNode root, string? query = null)
     {
-        yield return root;
-        foreach (var child in root.Children)
-            foreach (var node in AccessibilityNodes(child))
-                yield return node;
-    }
-
-    private static IEnumerable<AxNode> FindTextNodes(AxNode node, string text)
-    {
-        if (node.Role is AxRole.Heading or AxRole.Paragraph or AxRole.ListItem or AxRole.Link &&
-            node.Name.Contains(text, StringComparison.OrdinalIgnoreCase))
+        var pending = new Stack<AxNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
         {
-            yield return node;
-            yield break;
+            if (query is null)
+                yield return node;
+            else if (node.Role is AxRole.Heading or AxRole.Paragraph or AxRole.ListItem or AxRole.Link &&
+                node.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return node;
+                continue; // A matching parent already includes its descendants' text.
+            }
+
+            var children = node.Children;
+            for (var i = children.Count - 1; i >= 0; i--)
+                pending.Push(children[i]);
         }
-        foreach (var child in node.Children)
-            foreach (var match in FindTextNodes(child, text))
-                yield return match;
     }
 
     private void OpenBonBon(Uri? url)

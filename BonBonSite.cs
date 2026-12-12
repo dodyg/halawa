@@ -172,7 +172,7 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
                     if (!result.EndOfMessage)
                         continue;
 
-                    if (result.MessageType == WebSocketMessageType.Text && IsUpdate(Encoding.UTF8.GetString(message.ToArray()), page))
+                    if (result.MessageType == WebSocketMessageType.Text && IsUpdate(message.GetBuffer().AsSpan(0, (int)message.Length), page))
                         update();
                     message.SetLength(0);
                 }
@@ -183,11 +183,11 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
         }
     }
 
-    private static bool IsUpdate(string message, Uri page) =>
-        (message.StartsWith("update\r", StringComparison.Ordinal) || message.StartsWith("update ", StringComparison.Ordinal)) &&
-        Uri.TryCreate(message[7..].Trim(), UriKind.Absolute, out var url) && WithoutFragment(url) == WithoutFragment(page);
+    private static bool IsUpdate(ReadOnlySpan<byte> message, Uri page) =>
+        (message.StartsWith("update\r"u8) || message.StartsWith("update "u8)) &&
+        Uri.TryCreate(Encoding.UTF8.GetString(message[7..]).Trim(), UriKind.Absolute, out var url) && WithoutFragment(url) == WithoutFragment(page);
 
-    public static Uri WithoutFragment(Uri uri) => new UriBuilder(uri) { Fragment = "" }.Uri;
+    public static Uri WithoutFragment(Uri uri) => uri.Fragment.Length == 0 ? uri : new UriBuilder(uri) { Fragment = "" }.Uri;
 }
 
 internal sealed record ContentsLink(Uri Url, string Title, DateOnly? Date = null);
@@ -196,9 +196,10 @@ internal sealed record SiteInfo(Uri Base, IReadOnlyList<ContentsLink> Contents, 
 {
     public (Uri? Previous, Uri? Next) Neighbors(Uri canonical)
     {
+        canonical = BonBonSite.WithoutFragment(canonical);
         for (var index = 0; index < Contents.Count; index++)
         {
-            if (BonBonSite.WithoutFragment(Contents[index].Url) != BonBonSite.WithoutFragment(canonical))
+            if (BonBonSite.WithoutFragment(Contents[index].Url) != canonical)
                 continue;
 
             return (index > 0 ? Contents[index - 1].Url : null, index + 1 < Contents.Count ? Contents[index + 1].Url : null);

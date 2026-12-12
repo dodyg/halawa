@@ -107,12 +107,24 @@ internal static partial class BonBonEditor
     private static Dictionary<string, string> Query(Uri uri)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var parameter in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        var query = uri.Query.AsSpan().TrimStart('?');
+        foreach (var range in query.Split('&'))
         {
-            var parts = parameter.Split('=', 2);
-            result.TryAdd(Uri.UnescapeDataString(parts[0].Replace('+', ' ')), parts.Length == 2
-                ? Uri.UnescapeDataString(parts[1].Replace('+', ' ')) : "");
+            var parameter = query[range];
+            if (parameter.IsEmpty)
+                continue;
+
+            var separator = parameter.IndexOf('=');
+            if (separator < 0)
+                result.TryAdd(Decode(parameter), "");
+            else
+                result.TryAdd(Decode(parameter[..separator]), Decode(parameter[(separator + 1)..]));
         }
+
+        static string Decode(ReadOnlySpan<char> value) => value.Contains('+')
+            ? Uri.UnescapeDataString(value.ToString().Replace('+', ' '))
+            : Uri.UnescapeDataString(value);
+
         return result;
     }
 

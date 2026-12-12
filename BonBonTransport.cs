@@ -16,6 +16,8 @@ internal sealed partial class BonBonTransport : DelegatingHandler
     private readonly ConcurrentDictionary<string, BonBonPageInfo> pages = new();
     private readonly Queue<string> pageOrder = new();
     private readonly Lock pageGate = new();
+    private int pageRevision;
+    public int PageRevision => Volatile.Read(ref pageRevision);
     private EditorReturn? preview;
     public volatile bool FollowInNewTab;
 
@@ -91,13 +93,14 @@ internal sealed partial class BonBonTransport : DelegatingHandler
 
     private static (string Kind, Uri? Target, Uri? Fallback) ParseRoute(Uri url)
     {
-        var path = url.AbsolutePath.Split('/', 3);
-        if (path.Length != 3 || !Uri.TryCreate(Uri.UnescapeDataString(path[2]), UriKind.Absolute, out var target))
+        var path = url.AbsolutePath.AsSpan();
+        Span<Range> parts = stackalloc Range[3];
+        if (path.Split(parts, '/') != 3 || !Uri.TryCreate(Uri.UnescapeDataString(path[parts[2]]), UriKind.Absolute, out var target))
             return default;
 
-        Uri.TryCreate(url.Query.StartsWith("?fallback=", StringComparison.Ordinal) ? Uri.UnescapeDataString(url.Query[10..]) : "",
+        Uri.TryCreate(url.Query.StartsWith("?fallback=", StringComparison.Ordinal) ? Uri.UnescapeDataString(url.Query.AsSpan(10)) : "",
             UriKind.Absolute, out var fallback);
-        return (path[1], BonBonDocument.WebUri(target), BonBonDocument.WebUri(fallback));
+        return (path[parts[1]].ToString(), BonBonDocument.WebUri(target), BonBonDocument.WebUri(fallback));
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -380,6 +383,7 @@ internal sealed partial class BonBonTransport : DelegatingHandler
                 pages[key] = info;
             while (pageOrder.Count > 150)
                 pages.TryRemove(pageOrder.Dequeue(), out _);
+            Interlocked.Increment(ref pageRevision);
         }
         var responseMessage = new HttpResponseMessage(HttpStatusCode.OK)
         {

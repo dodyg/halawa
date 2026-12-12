@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Goo;
 using Starling.Engine;
@@ -18,11 +20,21 @@ internal sealed class BrowserPage
     private ViewportSize viewport = new(800, 600);
     private double deviceScale = 1;
     private PageInfo? lastInfo;
+    private string? lastRoute;
+    private int lastRevision;
+    private Point pendingMove;
+    private ViewportSize pendingSize;
+    private double pendingScale;
+    private readonly Func<PageSession, CancellationToken, Task> moveCommand;
+    private readonly Func<PageSession, CancellationToken, Task> frameCommand;
     private readonly Action<PageInfo> observe;
     private readonly Action<string> reportError;
 
     public BrowserPage(Action<PageInfo> observe, Action<string> reportError, Action<BonBonAction> bonBonAction)
     {
+        moveCommand = MoveAsync;
+        frameCommand = FrameAsync;
+        pendingSize = viewport;
         this.observe = observe;
         this.reportError = reportError;
         BonBon = new BonBonTransport(BonBonProfile.Shared, bonBonAction);
@@ -40,56 +52,102 @@ internal sealed class BrowserPage
         if (Interlocked.Exchange(ref moveQueued, 1) != 0)
             return;
 
-        Send(async (page, token) =>
-        {
-            try { await page.MoveAsync(point.X, point.Y, token); }
-            finally { Volatile.Write(ref moveQueued, 0); }
-        });
+        pendingMove = point;
+        Send(moveCommand);
+    }
+
+    private async Task MoveAsync(PageSession page, CancellationToken token)
+    {
+        try { await page.MoveAsync(pendingMove.X, pendingMove.Y, token); }
+        finally { Volatile.Write(ref moveQueued, 0); }
     }
 
     public void Frame(ViewportSize size, double scale)
     {
+        // The queued flag owns these arguments until the single reader releases it.
         if (Interlocked.Exchange(ref frameQueued, 1) != 0)
             return;
 
-        Send(async (page, token) =>
-        {
-            try
-            {
-                if (deviceScale != scale)
-                {
-                    await page.SetDeviceScaleAsync(scale, token);
-                    deviceScale = scale;
-                }
-                if (viewport != size)
-                {
-                    await page.ResizeAsync(size, token);
-                    viewport = size;
-                }
+        pendingSize = size;
+        pendingScale = scale;
+        Send(frameCommand);
+    }
 
-                var state = lastInfo?.Url is null
-                    ? await page.GetStateAsync(token)
-                    : await page.AdvanceAsync(token);
-                var info = new PageInfo(BonBon.Address(state.Url)?.AbsoluteUri ?? state.Url, state.Title,
-                    state.CanGoBack, state.CanGoForward, state.Loading, state.Cursor, BonBon.Info(state.Url));
-                if (state.Url is not null && await page.NeedsRenderAsync(token))
-                {
-                    using var frame = await page.RenderAsync(token);
-                    Publish(frame.Width, frame.Height, frame.Rgba);
-                }
-                if (lastInfo != info)
-                {
-                    lastInfo = info;
-                    observe(info);
-                }
+    private async Task FrameAsync(PageSession page, CancellationToken token)
+    {
+        try
+        {
+            if (deviceScale != pendingScale)
+            {
+                await page.SetDeviceScaleAsync(pendingScale, token);
+                deviceScale = pendingScale;
             }
-            finally { Volatile.Write(ref frameQueued, 0); }
-        });
+            if (viewport != pendingSize)
+            {
+                await page.ResizeAsync(pendingSize, token);
+                viewport = pendingSize;
+            }
+
+            var state = lastInfo?.Url is null
+                ? await page.GetStateAsync(token)
+                : await page.AdvanceAsync(token);
+            if (state.Url is not null && await page.NeedsRenderAsync(token))
+            {
+                using var frame = await page.RenderAsync(token);
+                Publish(frame.Width, frame.Height, frame.Rgba);
+            }
+            UpdateInfo(state);
+        }
+        finally { Volatile.Write(ref frameQueued, 0); }
+    }
+
+    private void UpdateInfo(PageState state)
+    {
+        // A reload can replace BonBon metadata without changing the route.
+        var revision = BonBon.PageRevision;
+        if (lastInfo is { } previous && lastRoute == state.Url && lastRevision == revision &&
+            previous.Title == state.Title && previous.CanGoBack == state.CanGoBack &&
+            previous.CanGoForward == state.CanGoForward && previous.Loading == state.Loading &&
+            previous.Cursor == state.Cursor)
+            return;
+
+        var info = new PageInfo(BonBon.Address(state.Url)?.AbsoluteUri ?? state.Url, state.Title,
+            state.CanGoBack, state.CanGoForward, state.Loading, state.Cursor, BonBon.Info(state.Url));
+        lastRoute = state.Url;
+        lastRevision = revision;
+        if (lastInfo != info)
+        {
+            lastInfo = info;
+            observe(info);
+        }
     }
 
     private void Publish(int width, int height, byte[] pixels)
     {
-        // Starling returns straight RGBA. Goo's texture upload expects premultiplied RGBA.
+        Premultiply(pixels);
+        Image.PublishTransfer(width, height, pixels, static () => { });
+    }
+
+    internal static void Premultiply(Span<byte> pixels)
+    {
+        // Most browser pixels are opaque. Skip whole vectors before doing the
+        // straight-to-premultiplied RGBA conversion required by Goo.
+        var rgba = MemoryMarshal.Cast<byte, uint>(pixels);
+        var offset = 0;
+        if (Vector.IsHardwareAccelerated && BitConverter.IsLittleEndian)
+        {
+            var mask = new Vector<uint>(0xFF000000);
+            for (; offset <= rgba.Length - Vector<uint>.Count; offset += Vector<uint>.Count)
+            {
+                if ((new Vector<uint>(rgba[offset..]) & mask) != mask)
+                    PremultiplyBlock(pixels.Slice(offset * 4, Vector<byte>.Count));
+            }
+        }
+        PremultiplyBlock(pixels[(offset * 4)..]);
+    }
+
+    private static void PremultiplyBlock(Span<byte> pixels)
+    {
         for (var offset = 0; offset < pixels.Length; offset += 4)
         {
             var alpha = pixels[offset + 3];
@@ -100,7 +158,6 @@ internal sealed class BrowserPage
             pixels[offset + 1] = (byte)((pixels[offset + 1] * alpha + 127) / 255);
             pixels[offset + 2] = (byte)((pixels[offset + 2] * alpha + 127) / 255);
         }
-        Image.PublishTransfer(width, height, pixels, static () => { });
     }
 
     public async Task RunAsync(CancellationToken token)
