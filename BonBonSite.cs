@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -31,9 +32,23 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
     }
 
     private Task<SiteInfo> GetFolderAsync(Uri folder, CancellationToken token) => sites.GetOrAdd(folder,
-        key => new Lazy<Task<SiteInfo>>(() => LoadAsync(key, lifetime))).Value.WaitAsync(token);
+        CreateFolderLoad).Value.WaitAsync(token);
 
-    private async Task<SiteInfo> LoadAsync(Uri folder, CancellationToken token)
+    private Lazy<Task<SiteInfo>> CreateFolderLoad(Uri folder)
+    {
+        Lazy<Task<SiteInfo>> entry = null!;
+        entry = new Lazy<Task<SiteInfo>>(async () =>
+        {
+            var (site, retry) = await LoadAsync(folder, lifetime);
+            // Evict this exact load even if its original caller stopped waiting.
+            if (retry)
+                sites.TryRemove(KeyValuePair.Create(folder, entry));
+            return site;
+        });
+        return entry;
+    }
+
+    private async Task<(SiteInfo Site, bool Retry)> LoadAsync(Uri folder, CancellationToken token)
     {
         var metadataUrl = new Uri(folder, ".well-known/bonbon.json");
         var tocUrl = new Uri(folder, ".well-known/toc.opml");
@@ -41,16 +56,17 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
         var contents = ReadOutlineAsync(tocUrl, [], 0, token);
         await Task.WhenAll(json, contents);
         var settings = await json;
-        return new SiteInfo(folder, await contents, settings.Search, settings.Socket, settings.Mirror);
+        var outline = await contents;
+        return (new SiteInfo(folder, outline.Links, settings.Search, settings.Socket, settings.Mirror), settings.Retry || outline.Retry);
     }
 
-    private async Task<(Uri? Search, Uri? Socket, Uri? Mirror)> ReadConfigAsync(Uri url, CancellationToken token)
+    private async Task<(Uri? Search, Uri? Socket, Uri? Mirror, bool Retry)> ReadConfigAsync(Uri url, CancellationToken token)
     {
         try
         {
             using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
             if (!response.IsSuccessStatusCode)
-                return default;
+                return (null, null, null, IsTransient(response.StatusCode));
 
             using var data = JsonDocument.Parse(await BonBonDocument.ReadTextAsync(response.Content, 262_144, token));
             if (data.RootElement.ValueKind != JsonValueKind.Object)
@@ -61,27 +77,30 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
 
             var socket = Value("urlUpdateSocket");
             return (BonBonDocument.WebUri(Value("urlSearch")), socket?.Scheme is "ws" or "wss" && socket.UserInfo.Length == 0 ? socket : null,
-                BonBonDocument.WebUri(Value("urlMirrorOf")));
+                BonBonDocument.WebUri(Value("urlMirrorOf")), false);
         }
-        catch (Exception error) when (MetadataFailure(error, token)) { return default; }
+        catch (JsonException) { return default; }
+        catch (Exception error) when (IsTransient(error, token)) { return (null, null, null, true); }
     }
 
-    private async Task<IReadOnlyList<ContentsLink>> ReadOutlineAsync(Uri url, HashSet<Uri> visited, int depth, CancellationToken token)
+    private async Task<(IReadOnlyList<ContentsLink> Links, bool Retry)> ReadOutlineAsync(Uri url, HashSet<Uri> visited, int depth,
+        CancellationToken token)
     {
         if (depth > 8 || visited.Count >= 48 || !visited.Add(url))
-            return [];
+            return ([], false);
 
         try
         {
             using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
             if (!response.IsSuccessStatusCode)
-                return [];
+                return ([], IsTransient(response.StatusCode));
 
             var source = await BonBonDocument.ReadTextAsync(response.Content, 1_048_576, token);
             using var reader = XmlReader.Create(new StringReader(source), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
             var document = XDocument.Load(reader);
             var actual = response.RequestMessage?.RequestUri ?? url;
             var links = new List<ContentsLink>();
+            var retry = false;
             foreach (var node in document.Descendants().Where(node => node.Name.LocalName == "outline"))
             {
                 var address = (string?)node.Attribute("url") ?? (string?)node.Attribute("htmlUrl");
@@ -89,17 +108,25 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
                     continue;
 
                 if ((string?)node.Attribute("type") is "include")
-                    links.AddRange(await ReadOutlineAsync(target, visited, depth + 1, token));
+                {
+                    var included = await ReadOutlineAsync(target, visited, depth + 1, token);
+                    links.AddRange(included.Links);
+                    retry |= included.Retry;
+                }
                 else
                     links.Add(new ContentsLink(target, (string?)node.Attribute("text") ?? target.AbsolutePath));
             }
-            return links;
+            return (links, retry);
         }
-        catch (Exception error) when (MetadataFailure(error, token)) { return []; }
+        catch (XmlException) { return ([], false); }
+        catch (Exception error) when (IsTransient(error, token)) { return ([], true); }
     }
 
-    private static bool MetadataFailure(Exception error, CancellationToken token) =>
-        error is HttpRequestException or IOException or JsonException or XmlException ||
+    private static bool IsTransient(HttpStatusCode status) =>
+        status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)status is >= 500 and < 600;
+
+    private static bool IsTransient(Exception error, CancellationToken token) =>
+        error is HttpRequestException or IOException ||
         error is OperationCanceledException && !token.IsCancellationRequested;
 
     public static async Task WatchAsync(Uri socketUrl, Uri page, Action update, CancellationToken token)
