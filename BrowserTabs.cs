@@ -7,6 +7,7 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
 {
     private readonly List<Tab> tabs = [];
     private readonly List<Task> closed = [];
+    public Appearance Appearance { get; set; } = Appearance.Load(Appearance.SettingsPath);
     private Tab active;
     private Tab? tabToReveal;
     private int nextId;

@@ -22,6 +22,10 @@ NuGet restores Starling's prerelease font dependency from the Six Labors feed li
 
 Run the offline TUnit regression suite with `dotnet run --project tests/Halawa.Tests.csproj`.
 
+## Appearance
+
+Open **⋯ → Appearance** to choose **System** (follow Windows), **Light**, or **Dark**. Each mode works with Slate (default), Lagoon, Orchard, Saffron, and Iris. Changes apply immediately across tabs and persist in `%LOCALAPPDATA%\Halawa\appearance.txt`. Web pages and BonBon reading styles keep their own colors.
+
 ## Browse
 
 Enter an HTTP or HTTPS address in the toolbar. Addresses without a scheme use HTTPS. Tabs have separate page sessions with back and forward history, reload and stop, scrolling, keyboard input, and plain-text copy, cut, and paste.

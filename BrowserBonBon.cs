@@ -52,6 +52,8 @@ internal sealed partial class BrowserWindow
                 MenuAction("protocol", "Enable BonBon Links", EnableBonBonProtocol)
             ]);
         }
+        if (tabs is not null)
+            items.Add(MenuAction("appearance", "Appearance", () => TogglePanel(BonBonPanel.Appearance)));
         return new MenuButton
         {
             Trigger = new Text { Content = "⋯", FontSize = 19 },
@@ -155,6 +157,7 @@ internal sealed partial class BrowserWindow
 
     private IList<Blob> PanelContents(BonBonPageInfo? document) => bonBonPanel switch
     {
+        BonBonPanel.Appearance => AppearancePanel(),
         BonBonPanel.Contents => [PageList(document?.Contents ?? [], "Contents", "This site has no table of contents.")],
         BonBonPanel.Calendar when calendarDays.Count > 0 => [new Goo.Widgets.Calendar
         {
@@ -607,5 +610,5 @@ internal sealed partial class BrowserWindow
         Process.Start(new ProcessStartInfo(BonBonProfile.Shared.Folder) { UseShellExecute = true });
     });
 
-    private enum BonBonPanel { None, Contents, Calendar, Search, Styles, Bookmarks, History, Find, Context }
+    private enum BonBonPanel { None, Contents, Calendar, Search, Styles, Bookmarks, History, Find, Context, Appearance }
 }
