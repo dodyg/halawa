@@ -1,0 +1,172 @@
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace Halawa;
+
+internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
+{
+    private readonly ConcurrentDictionary<Uri, Lazy<Task<SiteInfo>>> sites = new();
+
+    public async Task<SiteInfo> GetAsync(Uri page, CancellationToken token)
+    {
+        var origin = new Uri(page.GetLeftPart(UriPartial.Authority));
+        var folder = new Uri(page, ".");
+        var root = await GetFolderAsync(origin, token);
+        if (folder.AbsolutePath == "/")
+            return root;
+
+        var local = await GetFolderAsync(folder, token);
+        return local with
+        {
+            Contents = local.Contents.Count > 0 ? local.Contents : root.Contents,
+            Search = local.Search ?? root.Search,
+            UpdateSocket = local.UpdateSocket ?? root.UpdateSocket,
+            Mirror = local.Mirror ?? root.Mirror,
+            Base = local.Mirror is null ? root.Base : local.Base
+        };
+    }
+
+    private Task<SiteInfo> GetFolderAsync(Uri folder, CancellationToken token) => sites.GetOrAdd(folder,
+        key => new Lazy<Task<SiteInfo>>(() => LoadAsync(key, lifetime))).Value.WaitAsync(token);
+
+    private async Task<SiteInfo> LoadAsync(Uri folder, CancellationToken token)
+    {
+        var metadataUrl = new Uri(folder, ".well-known/bonbon.json");
+        var tocUrl = new Uri(folder, ".well-known/toc.opml");
+        var json = ReadConfigAsync(metadataUrl, token);
+        var contents = ReadOutlineAsync(tocUrl, [], 0, token);
+        await Task.WhenAll(json, contents);
+        var settings = await json;
+        return new SiteInfo(folder, await contents, settings.Search, settings.Socket, settings.Mirror);
+    }
+
+    private async Task<(Uri? Search, Uri? Socket, Uri? Mirror)> ReadConfigAsync(Uri url, CancellationToken token)
+    {
+        try
+        {
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            if (!response.IsSuccessStatusCode)
+                return default;
+
+            using var data = JsonDocument.Parse(await BonBonDocument.ReadTextAsync(response.Content, 262_144, token));
+            if (data.RootElement.ValueKind != JsonValueKind.Object)
+                return default;
+
+            Uri? Value(string name) => data.RootElement.TryGetProperty(name, out var value) &&
+                value.ValueKind == JsonValueKind.String && Uri.TryCreate(url, value.GetString(), out var parsed) ? parsed : null;
+
+            var socket = Value("urlUpdateSocket");
+            return (BonBonDocument.WebUri(Value("urlSearch")), socket?.Scheme is "ws" or "wss" && socket.UserInfo.Length == 0 ? socket : null,
+                BonBonDocument.WebUri(Value("urlMirrorOf")));
+        }
+        catch (Exception error) when (MetadataFailure(error, token)) { return default; }
+    }
+
+    private async Task<IReadOnlyList<ContentsLink>> ReadOutlineAsync(Uri url, HashSet<Uri> visited, int depth, CancellationToken token)
+    {
+        if (depth > 8 || visited.Count >= 48 || !visited.Add(url))
+            return [];
+
+        try
+        {
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            if (!response.IsSuccessStatusCode)
+                return [];
+
+            var source = await BonBonDocument.ReadTextAsync(response.Content, 1_048_576, token);
+            using var reader = XmlReader.Create(new StringReader(source), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+            var document = XDocument.Load(reader);
+            var actual = response.RequestMessage?.RequestUri ?? url;
+            var links = new List<ContentsLink>();
+            foreach (var node in document.Descendants().Where(node => node.Name.LocalName == "outline"))
+            {
+                var address = (string?)node.Attribute("url") ?? (string?)node.Attribute("htmlUrl");
+                if (!Uri.TryCreate(actual, address, out var target) || BonBonDocument.WebUri(target) is null)
+                    continue;
+
+                if ((string?)node.Attribute("type") is "include")
+                    links.AddRange(await ReadOutlineAsync(target, visited, depth + 1, token));
+                else
+                    links.Add(new ContentsLink(target, (string?)node.Attribute("text") ?? target.AbsolutePath));
+            }
+            return links;
+        }
+        catch (Exception error) when (MetadataFailure(error, token)) { return []; }
+    }
+
+    private static bool MetadataFailure(Exception error, CancellationToken token) =>
+        error is HttpRequestException or IOException or JsonException or XmlException ||
+        error is OperationCanceledException && !token.IsCancellationRequested;
+
+    public static async Task WatchAsync(Uri socketUrl, Uri page, Action update, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                using var socket = new ClientWebSocket();
+                await socket.ConnectAsync(socketUrl, token).ConfigureAwait(false);
+                await socket.SendAsync(Encoding.UTF8.GetBytes("watch " + WithoutFragment(page).AbsoluteUri), WebSocketMessageType.Text, true, token)
+                    .ConfigureAwait(false);
+
+                var buffer = new byte[8_192];
+                using var message = new MemoryStream();
+                while (socket.State == WebSocketState.Open)
+                {
+                    var result = await socket.ReceiveAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+                    if (result.MessageType == WebSocketMessageType.Close || message.Length + result.Count > 65_536)
+                        break;
+
+                    message.Write(buffer, 0, result.Count);
+                    if (!result.EndOfMessage)
+                        continue;
+
+                    if (result.MessageType == WebSocketMessageType.Text && IsUpdate(Encoding.UTF8.GetString(message.ToArray()), page))
+                        update();
+                    message.SetLength(0);
+                }
+            }
+            catch (WebSocketException) when (!token.IsCancellationRequested) { }
+
+            await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsUpdate(string message, Uri page) =>
+        (message.StartsWith("update\r", StringComparison.Ordinal) || message.StartsWith("update ", StringComparison.Ordinal)) &&
+        Uri.TryCreate(message[7..].Trim(), UriKind.Absolute, out var url) && WithoutFragment(url) == WithoutFragment(page);
+
+    public static Uri WithoutFragment(Uri uri) => new UriBuilder(uri) { Fragment = "" }.Uri;
+}
+
+internal sealed record ContentsLink(Uri Url, string Title);
+
+internal sealed record SiteInfo(Uri Base, IReadOnlyList<ContentsLink> Contents, Uri? Search, Uri? UpdateSocket, Uri? Mirror)
+{
+    public (Uri? Previous, Uri? Next) Neighbors(Uri canonical)
+    {
+        for (var index = 0; index < Contents.Count; index++)
+        {
+            if (BonBonSite.WithoutFragment(Contents[index].Url) != BonBonSite.WithoutFragment(canonical))
+                continue;
+
+            return (index > 0 ? Contents[index - 1].Url : null, index + 1 < Contents.Count ? Contents[index + 1].Url : null);
+        }
+        return default;
+    }
+
+    public Uri? MapMirror(Uri link)
+    {
+        if (Mirror is null)
+            return null;
+
+        var baseUri = new Uri(Mirror.AbsoluteUri.TrimEnd('/') + "/");
+        if (!baseUri.IsBaseOf(link))
+            return null;
+        return new Uri(Base, baseUri.MakeRelativeUri(link));
+    }
+}

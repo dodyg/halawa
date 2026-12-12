@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <LangVersion>15.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,5 +10,9 @@
     <PackageReference Include="Goo" Version="0.33.1" />
     <PackageReference Include="Goo.Widgets" Version="0.24.0" />
     <PackageReference Include="Starling.Engine" Version="0.8.0" />
+    <PackageReference Include="AngleSharp" Version="1.11.1" />
+    <PackageReference Include="Markdig" Version="1.6.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="Jint" Version="4.18.2" />
   </ItemGroup>
 </Project>

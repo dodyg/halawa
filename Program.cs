@@ -8,7 +8,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         Application.Configure("Halawa", "0.1.0", "com.halawa.browser");
-        var browser = new BrowserWindow(args.FirstOrDefault());
+        var browser = new BrowserTabs(args.FirstOrDefault());
         try
         {
             Application.Run(new Window

@@ -21,13 +21,15 @@ internal sealed class BrowserPage
     private readonly Action<PageInfo> observe;
     private readonly Action<string> reportError;
 
-    public BrowserPage(Action<PageInfo> observe, Action<string> reportError)
+    public BrowserPage(Action<PageInfo> observe, Action<string> reportError, Action<BonBonAction> bonBonAction)
     {
         this.observe = observe;
         this.reportError = reportError;
+        BonBon = new BonBonTransport(BonBonProfile.Shared, bonBonAction);
     }
 
     public DynamicImageSource Image { get; } = new();
+    public BonBonTransport BonBon { get; }
     public bool Stop() => Volatile.Read(ref session)?.Stop() == true;
 
     public bool Send(Func<PageSession, CancellationToken, Task> command) => commands.Writer.TryWrite(command);
@@ -68,7 +70,8 @@ internal sealed class BrowserPage
                 var state = lastInfo?.Url is null
                     ? await page.GetStateAsync(token)
                     : await page.AdvanceAsync(token);
-                var info = new PageInfo(state.Url, state.Title, state.CanGoBack, state.CanGoForward, state.Loading, state.Cursor);
+                var info = new PageInfo(BonBon.Address(state.Url)?.AbsoluteUri ?? state.Url, state.Title,
+                    state.CanGoBack, state.CanGoForward, state.Loading, state.Cursor, BonBon.Info(state.Url));
                 if (state.Url is not null && await page.NeedsRenderAsync(token))
                 {
                     using var frame = await page.RenderAsync(token);
@@ -106,7 +109,8 @@ internal sealed class BrowserPage
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         try
         {
-            await using var page = new PageSession(new RenderOptions(viewport));
+            using var transport = BonBon;
+            await using var page = new PageSession(new RenderOptions(viewport) { HttpTransport = transport });
             Volatile.Write(ref session, page);
             try
             {
@@ -128,4 +132,5 @@ internal sealed class BrowserPage
 
 }
 
-internal sealed record PageInfo(string? Url, string? Title, bool CanGoBack, bool CanGoForward, bool Loading, PageCursor Cursor);
+internal sealed record PageInfo(string? Url, string? Title, bool CanGoBack, bool CanGoForward, bool Loading, PageCursor Cursor,
+    BonBonPageInfo? BonBon);

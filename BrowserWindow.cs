@@ -5,7 +5,7 @@ using Starling.Engine;
 
 namespace Halawa;
 
-internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDisposable
+internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs? tabs = null, bool markdown = false) : Cell, IAsyncDisposable
 {
     private readonly ElementHandle addressField = new();
     private readonly ElementHandle viewport = new();
@@ -18,13 +18,18 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
     private bool editingAddress;
     private CancellationTokenSource? navigation;
     private bool pointerOverPage;
+    private bool hasRequestedPage;
+    private bool IsActive => tabs?.IsActive(this) ?? true;
+    public string TabTitle { get; private set; } = "New tab";
 
     protected override void Mounted()
     {
-        page = new BrowserPage(next => Post(() => ApplyPageInfo(next)), message => Post(() => ShowError(message)));
+        page = new BrowserPage(next => Post(() => ApplyPageInfo(next)), message => Post(() => ShowError(message)),
+            action => Post(() => ApplyBonBonAction(action)));
         Run(token => worker = page.RunAsync(token));
         Host.PreviewKeyPressed += BrowserShortcut;
         Host.FocusChanged += WindowFocusChanged;
+        BonBonMode = markdown;
         if (startupAddress is not null)
             Navigate(startupAddress);
     }
@@ -36,9 +41,26 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
         StopFrameTimer();
     }
 
+    public void ActivationChanged(bool active)
+    {
+        if (page is null)
+            return;
+        if (!active)
+        {
+            StopFrameTimer();
+            SetPageFocus(false);
+        }
+        else if (hasRequestedPage)
+        {
+            frameTimer ??= Every(33, Tick);
+            if (!Loading && info?.BonBon is { } document && document.StyleRevision != BonBonProfile.Shared.StyleRevision)
+                ReloadOrStop();
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        await worker;
+        await worker.ConfigureAwait(false);
         page?.Image.Dispose();
         navigation?.Dispose();
     }
@@ -50,8 +72,10 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
         Width = Length.Percent(100),
         Height = Length.Percent(100),
         Class = "browser-surface",
-        Children = error is null ? [Toolbar(), Viewport()] : [Toolbar(), ErrorBar(error), Viewport()]
+        Children = [Toolbar(), .. BonBonControls(), .. ErrorContent(), Viewport()]
     };
+
+    private IEnumerable<Blob> ErrorContent() => error is null ? [] : [ErrorBar(error)];
 
     private Container Toolbar() => new()
     {
@@ -75,7 +99,8 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
                 OnChange = (Action<string>)EditAddress,
                 OnSubmit = (Action<string>)Navigate
             }.Build(),
-            Button("Go", "Go to address", () => Navigate(address), variant: ButtonVariant.Primary)
+            Button("Go", "Go to address", () => Navigate(address), variant: ButtonVariant.Primary),
+            BonBonButton()
         ]
     };
 
@@ -177,18 +202,27 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
 
     private void ApplyPageInfo(PageInfo next)
     {
+        UpdateBonBon(next);
         if (next.Url is not null)
         {
             if (next.Url != info?.Url)
                 error = null;
+            if (next.BonBon?.Warning is { } warning)
+                error = warning;
             if (!editingAddress)
                 address = next.Url;
         }
 
         info = next;
-        var title = string.IsNullOrWhiteSpace(next.Title) ? "Halawa" : $"{next.Title} — Halawa";
-        if (Host.Title != title)
-            Host.Title = title;
+        var title = string.IsNullOrWhiteSpace(next.Title) ? next.Url ?? "New tab" : next.Title;
+        if (TabTitle != title)
+        {
+            TabTitle = title;
+            if (tabs is not null)
+                tabs.UpdateTitle(this);
+            else
+                Host.Title = title == "New tab" ? "Halawa" : $"{title} — Halawa";
+        }
     }
 
     private void EditAddress(string text)
@@ -203,6 +237,9 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
         if (input.Length == 0)
             return;
 
+        if (TryBonBonAddress(input))
+            return;
+
         var candidate = input.Contains("://", StringComparison.Ordinal) ? input : $"https://{input}";
         if (!Uri.TryCreate(candidate, UriKind.Absolute, out var url) ||
             url.Scheme is not ("http" or "https") || url.Host.Length == 0 || url.UserInfo.Length != 0)
@@ -211,9 +248,16 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
             return;
         }
 
-        if (RunNavigation((session, token) => session.NavigateAsync(url.AbsoluteUri, token)))
+        var markdown = BonBonMode || BonBonDocument.IsMarkdownExtension(Path.GetExtension(url.AbsolutePath));
+        OpenAddress(url, markdown);
+    }
+
+    private void OpenAddress(Uri url, bool markdown, bool source = false)
+    {
+        var target = markdown ? page!.BonBon.Open(url, source) : url.AbsoluteUri;
+        if (RunNavigation((session, token) => session.NavigateAsync(target, token)))
         {
-            address = info?.Url ?? url.AbsoluteUri;
+            address = markdown ? url.AbsoluteUri : info?.Url ?? url.AbsoluteUri;
             viewport.Focus();
         }
     }
@@ -238,7 +282,17 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
             return;
         }
         if (info?.Url is not null)
-            RunNavigation((session, token) => session.ReloadAsync(token));
+        {
+            var preserveScroll = info.BonBon is not null;
+            RunNavigation(async (session, token) =>
+            {
+                var old = preserveScroll ? await session.GetStateAsync(token) : null;
+                var result = await session.ReloadAsync(token);
+                if (old is not null && result.IsOk && (old.ScrollX != 0 || old.ScrollY != 0))
+                    await session.ScrollToAsync(old.ScrollX, old.ScrollY, token);
+                return result;
+            });
+        }
     }
 
     private bool RunNavigation(Func<PageSession, CancellationToken, Task<Result<PageState, RenderError>>> navigate)
@@ -257,7 +311,7 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
                 linked.Token.ThrowIfCancellationRequested();
                 var result = await navigate(session, linked.Token);
                 loaded = result.IsOk;
-                if (result.IsErr)
+                if (result.IsErr && !ExpectedBonBonResult(result.Error.Message))
                     Post(() => ShowError(result.Error.Message));
             }
             finally
@@ -280,7 +334,9 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
         error = null;
         editingAddress = false;
         navigation = request;
-        frameTimer ??= Every(33, Tick);
+        hasRequestedPage = true;
+        if (IsActive)
+            frameTimer ??= Every(33, Tick);
         Rebuild();
         return true;
     }
@@ -302,6 +358,11 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
 
     private bool BrowserShortcut(Key key, KeyModifiers modifiers)
     {
+        if (!IsActive)
+            return false;
+
+        if (BonBonShortcut(key, modifiers))
+            return true;
         if (key == Key.L && modifiers == KeyModifiers.Ctrl)
         {
             addressField.Focus();
@@ -344,8 +405,9 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
         e.Capture();
         viewport.Focus();
         var (point, modifiers) = (e.Position, e.Modifiers);
+        var newTab = tabs is not null && info?.BonBon is not null && button == MouseButton.Primary && modifiers.HasCtrl;
         page!.Send((session, token) => session.MouseDownAsync(point.X, point.Y, button,
-            modifiers.HasShift, modifiers.HasCtrl, modifiers.HasAlt, modifiers.HasSuper, token));
+            modifiers.HasShift, modifiers.HasCtrl && !newTab, modifiers.HasAlt, modifiers.HasSuper, token));
     }
 
     private void PointerUp(PointerEvent e)
@@ -354,12 +416,30 @@ internal sealed class BrowserWindow(string? startupAddress) : Cell, IAsyncDispos
             return;
 
         var (point, modifiers) = (e.Position, e.Modifiers);
+        var newTab = tabs is not null && info?.BonBon is not null && button == MouseButton.Primary && modifiers.HasCtrl;
+        var context = info?.BonBon is not null && button == MouseButton.Secondary;
         page!.Send(async (session, token) =>
         {
-            var result = await session.MouseUpAsync(point.X, point.Y, button,
-                modifiers.HasShift, modifiers.HasCtrl, modifiers.HasAlt, modifiers.HasSuper, token);
-            if (result.IsErr)
-                Post(() => ShowError(result.Error.Message));
+            if (context)
+            {
+                await session.CancelPointerAsync(token);
+                var target = await LinkAtAsync(session, point, token);
+                Post(() =>
+                {
+                    selectedLink = target;
+                    bonBonPanel = BonBonPanel.Context;
+                });
+                return;
+            }
+            page.BonBon.FollowInNewTab = newTab;
+            try
+            {
+                var result = await session.MouseUpAsync(point.X, point.Y, button,
+                    modifiers.HasShift, modifiers.HasCtrl && !newTab, modifiers.HasAlt, modifiers.HasSuper, token);
+                if (result.IsErr && !ExpectedBonBonResult(result.Error.Message))
+                    Post(() => ShowError(result.Error.Message));
+            }
+            finally { page.BonBon.FollowInNewTab = false; }
         });
     }
 
