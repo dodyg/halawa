@@ -2,15 +2,19 @@ using System.Runtime.InteropServices;
 
 namespace Halawa;
 
-// Goo 0.33.1 routes clicks on the native maximize button to a custom button.
-// Let Windows handle the native button until Goo fixes that routing.
+// Native frame workarounds for Goo 0.33.1 and its SDL Windows backend.
 internal sealed class NativeWindowWorkarounds : IDisposable
 {
     private const uint NonClientLeftButtonDown = 0x00A1;
     private const int MaximizeButton = 9;
+    private const uint SystemCommand = 0x0112;
+    private const nuint MoveCommand = 0xF010;
+    private const uint EnterSizeMove = 0x0231;
+    private const uint ExitSizeMove = 0x0232;
     private const nuint SubclassId = 0x484D;
     private readonly nint handle;
     private readonly SubclassProc callback;
+    private bool moving;
 
     private NativeWindowWorkarounds(nint handle)
     {
@@ -28,7 +32,25 @@ internal sealed class NativeWindowWorkarounds : IDisposable
 
     private nint Dispatch(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
+        // Goo routes native maximize clicks to a custom button.
         if (message == NonClientLeftButtonDown && wParam == MaximizeButton)
+            return DefWindowProc(hwnd, message, wParam, lParam);
+
+        // Windows runs the modal move loop inside SC_MOVE. Its low four bits
+        // encode the hit test, so a title-bar drag and keyboard Move both match.
+        if (message == SystemCommand && (wParam & 0xFFF0) == MoveCommand)
+        {
+            var previous = moving;
+            moving = true;
+            try { return DefSubclassProc(hwnd, message, wParam, lParam); }
+            finally { moving = previous; }
+        }
+
+        // Both SDL and Goo start live-resize timers on entry. During a move
+        // those force redundant presents and wait for the GPU on the UI thread.
+        // Bypass the paired notifications only. Paint, size and DPI changes
+        // still reach Goo, including when dragging between displays.
+        if (moving && message is EnterSizeMove or ExitSizeMove)
             return DefWindowProc(hwnd, message, wParam, lParam);
 
         return DefSubclassProc(hwnd, message, wParam, lParam);
