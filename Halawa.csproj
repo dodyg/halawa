@@ -12,6 +12,8 @@
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="benchmarks/**/*.cs" />
     <EmbeddedResource Include="assets/halawa-window.png" LogicalName="Halawa.WindowIcon.png" />
+    <EmbeddedResource Include="assets/highlight.min.js" LogicalName="Halawa.Highlight.js" />
+    <None Update="assets/highlight-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Halawa.Tests" />
     <InternalsVisibleTo Include="Halawa.Benchmarks" />
     <PackageReference Include="Goo" Version="0.33.1" />

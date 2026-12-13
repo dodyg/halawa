@@ -56,6 +56,8 @@ internal sealed partial class BrowserWindow
         }
         if (tabs is not null)
             items.Add(MenuAction("appearance", "Appearance", () => TogglePanel(BonBonPanel.Appearance)));
+        items.Add(new MenuItem { Id = "about-separator", Separator = true });
+        items.Add(MenuAction("about", "About Halawa", OpenAbout));
         return new MenuButton
         {
             Trigger = new Text { Content = "⋯", FontSize = 19 },

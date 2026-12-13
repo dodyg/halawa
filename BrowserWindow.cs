@@ -93,7 +93,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             FlexGrow = 1,
             MinHeight = 0,
             Children = [Viewport(), .. CalendarBesidePage ? PanelContents(info?.BonBon) : []]
-        }]
+        }, AboutDialog()]
     };
 
     private IEnumerable<Blob> StatusContent()

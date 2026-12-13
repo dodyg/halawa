@@ -1,6 +1,6 @@
 # Halawa compatibility with BonBon 0.6.46
 
-**Partially compliant.** Halawa supports Markdown reading, collection settings on nested pages, calendar navigation, and link previews. Remaining gaps include bookmark management, some link previews, syntax coloring, and window-wide styling.
+**Partially compliant.** Halawa supports Markdown reading, collection settings on nested pages, calendar navigation, link previews, and syntax coloring. Remaining gaps include bookmark management, some link previews, and window-wide styling.
 
 This review compares the Halawa working tree with the November 13, 2026 draft of the [BonBon 0.6.46 guide](https://github.com/scripting/BonBon/blob/main/docs/bonbonSkillFromClaude.md). It excludes the “Getting it” section.
 
@@ -61,7 +61,7 @@ Before the fix, the dated page missed both settings from the [collection configu
 | Feature | Result | Evidence or limitation |
 | --- | --- | --- |
 | HTML links and typed addresses | Passed | With no Markdown alternate, a click requested an external browser and a typed address displayed escaped source. Halawa prefers a Markdown alternate when available. |
-| Source files | Partial | Text display is available. The default reader lacks syntax coloring for XML, OPML, JSON, and source code. |
+| Source files | Supported | XML, OPML, JSON, HTML source, and common source languages are colored; unknown or large files fall back to plain text. |
 | Standalone pictures | Implemented | Recognized raster images use a centered figure. |
 | Downloads | Passed | The binary fixture displayed its name, size, and a Download link. Size depends on the server supplying a content length. Halawa also has a dedicated PDF viewer. |
 | Failed navigation | Partial | A live 404 kept the previous page visible and the attempted URL editable. [BonBonTransport.cs](BonBonTransport.cs) includes short text, HTML, or JSON error details when available. Halawa uses an error bar instead of a dialog. |
