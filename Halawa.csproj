@@ -5,11 +5,13 @@
     <LangVersion>15.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>assets/halawa.ico</ApplicationIcon>
     <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="benchmarks/**/*.cs" />
+    <EmbeddedResource Include="assets/halawa-window.png" LogicalName="Halawa.WindowIcon.png" />
     <InternalsVisibleTo Include="Halawa.Tests" />
     <InternalsVisibleTo Include="Halawa.Benchmarks" />
     <PackageReference Include="Goo" Version="0.33.1" />
