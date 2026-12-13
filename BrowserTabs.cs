@@ -133,7 +133,7 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
         Style = new Style
         {
             Width = isTab ? 148 : 34,
-            MinHeight = 32,
+            MinHeight = Theme.Read()?.GetMetric("control-height", 32) ?? 32,
             Padding = isTab ? Edges.Horizontal(9) : Edges.Horizontal(0),
             FlexShrink = 0,
             JustifyContent = isTab ? JustifyContent.Start : JustifyContent.Center

@@ -25,14 +25,14 @@ internal sealed record BrowserTheme(string Name, Palette Light, Palette Dark)
             new(0x20192E, 0x30243F, 0x191325, 0x574571, 0xF7F0FF, 0xCCBBE2, 0xCCA6FF))
     ];
 
-    public Theme Create()
+    public static Theme Create(Appearance appearance)
     {
-        var theme = CreatePalette(SystemTheme.Light, Light);
-        theme.Dark = CreatePalette(SystemTheme.Dark, Dark);
+        var theme = CreatePalette(SystemTheme.Light, appearance.Preset.Light, appearance);
+        theme.Dark = CreatePalette(SystemTheme.Dark, appearance.Preset.Dark, appearance);
         return theme;
     }
 
-    private static Theme CreatePalette(SystemTheme frame, Palette palette)
+    private static Theme CreatePalette(SystemTheme frame, Palette palette, Appearance appearance)
     {
         var dark = frame == SystemTheme.Dark;
         var surface = Color.Hex(palette.Surface);
@@ -44,7 +44,24 @@ internal sealed record BrowserTheme(string Name, Palette Light, Palette Dark)
         var accent = Color.Hex(palette.Accent);
         var errorSurface = Color.Hex(dark ? 0x432729 : 0xFFF0ED);
         var errorInk = Color.Hex(dark ? 0xFFD5CF : 0x842E29);
-        var theme = new Theme { FrameTheme = frame, BackgroundColor = surface, Color = ink };
+        var size = appearance.FontSize;
+        var gap = appearance.Spacing switch { UiSpacing.Compact => 2, UiSpacing.Roomy => 6, _ => 4 };
+        var height = size + 10 + 2 * gap;
+        var radius = appearance.Corners switch { UiCorners.Square => 0, UiCorners.Round => height / 2, _ => 6 };
+        var theme = new Theme
+        {
+            FrameTheme = frame, BackgroundColor = surface, Color = ink,
+            FontFamily = appearance.FontFamily, FontSize = size
+        };
+        theme.SetMetric("font-size", size);
+        theme.SetMetric("caption-font-size", size - 2);
+        theme.SetMetric("heading-font-size", size + 4);
+        theme.SetMetric("control-height", height);
+        theme.SetMetric("control-radius", radius);
+        theme.SetMetric("panel-radius", radius);
+        theme.SetMetric("control-padding", 8 + gap);
+        theme.SetMetric("control-gap", 4 + gap);
+        theme.SetMetric("spacing", gap);
         theme.SetColor("accent", accent);
         theme.SetColor("on-accent", dark ? surface : Color.White);
         theme.SetColor("accent-hover", Color.Lerp(accent, ink, 0.14));
@@ -62,28 +79,33 @@ internal sealed record BrowserTheme(string Name, Palette Light, Palette Dark)
         theme.SetColor("text", ink);
         theme.SetColor("muted-text", muted);
         theme.SetClass("browser-surface", new Style { BackgroundColor = surface });
-        theme.SetClass("browser-tab-strip", new Style { BackgroundColor = strip, Padding = 4, Gap = 4 });
-        theme.SetClass("browser-active-tab", new Style { BackgroundColor = chrome, BorderRadius = 8 });
+        theme.SetClass("browser-tab-strip", new Style { BackgroundColor = strip, Padding = gap, Gap = gap });
+        theme.SetClass("browser-active-tab", new Style { BackgroundColor = chrome, BorderRadius = radius });
         theme.SetClass("browser-toolbar", new Style
         {
-            BackgroundColor = chrome, Padding = 8, Gap = 4, BorderColor = border, BorderWidth = Edges.Only(bottom: 1)
+            BackgroundColor = chrome, Padding = 2 * gap, Gap = gap, BorderColor = border, BorderWidth = Edges.Only(bottom: 1)
         });
         theme.SetClass("browser-panel", new Style
         {
-            BackgroundColor = surface, Padding = 8, Gap = 4, BorderColor = border, BorderWidth = Edges.Only(bottom: 1)
+            BackgroundColor = surface, Padding = 2 * gap, Gap = gap, BorderColor = border, BorderWidth = Edges.Only(bottom: 1)
         });
-        theme.SetClass("browser-help", new Style { Color = muted, FontSize = 13, Padding = 6 });
+        theme.SetClass("browser-stepper", new Style
+        {
+            BackgroundColor = chrome, BorderRadius = radius, BorderColor = border, BorderWidth = 1,
+            FlexDirection = FlexDirection.Row, AlignItems = AlignItems.Center
+        });
+        theme.SetClass("browser-help", new Style { Color = muted, FontSize = size - 1, Padding = 6 });
         theme.SetClass("browser-link-preview", new Style
         {
             BackgroundColor = chrome, Padding = 6, BorderColor = border, BorderWidth = 1
         });
-        theme.SetClass("browser-link-preview-text", new Style { Color = ink, FontSize = 13 });
-        theme.SetClass("browser-panel-title", new Style { Color = ink, FontSize = 14 });
+        theme.SetClass("browser-link-preview-text", new Style { Color = ink, FontSize = size - 1 });
+        theme.SetClass("browser-panel-title", new Style { Color = ink, FontSize = size, FontWeight = 600 });
         theme.SetClass("browser-error", new Style { BackgroundColor = errorSurface, Padding = 8, Gap = 6 });
-        theme.SetClass("browser-error-text", new Style { Color = errorInk, FontSize = 13 });
+        theme.SetClass("browser-error-text", new Style { Color = errorInk, FontSize = size - 1 });
         theme.SetClass("browser-start", new Style { BackgroundColor = chrome, Gap = 8, Padding = 16 });
-        theme.SetClass("browser-start-title", new Style { Color = accent, FontSize = 38 });
-        theme.SetClass("browser-start-caption", new Style { Color = muted, FontSize = 15 });
+        theme.SetClass("browser-start-title", new Style { Color = accent, FontSize = size + 24 });
+        theme.SetClass("browser-start-caption", new Style { Color = muted, FontSize = size + 1 });
         return theme;
     }
 }

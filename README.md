@@ -24,7 +24,9 @@ Run the offline TUnit regression suite with `dotnet run --project tests/Halawa.T
 
 ## Appearance
 
-Open **⋯ → Appearance** to choose **System** (follow Windows), **Light**, or **Dark**. Each mode works with Slate (default), Lagoon, Orchard, Saffron, and Iris. Changes apply immediately across tabs and persist in `%LOCALAPPDATA%\Halawa\appearance.txt`. Web pages and BonBon reading styles keep their own colors.
+Open **⋯ → Appearance** to choose **System** (follow Windows), **Light**, or **Dark**. Each mode works with Slate (default), Lagoon, Orchard, Saffron, and Iris. Choose a font (Segoe UI, Calibri, Verdana, Georgia, or Consolas) and adjust the interface text from 12 to 20 px with **−** and **+**. Each font name previews its typeface. Spacing and corners adjust the size and shape of controls. **Reset defaults** restores System mode, Slate, Segoe UI at 14 px, Standard spacing, and Soft corners.
+
+Changes apply immediately across tabs and persist in `%LOCALAPPDATA%\Halawa\appearance.txt`. Web pages and BonBon reading styles keep their own colors.
 
 ## Browse
 

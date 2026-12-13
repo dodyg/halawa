@@ -91,7 +91,9 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         {
             FlexDirection = FlexDirection.Row,
             FlexGrow = 1,
+            FlexBasis = 0,
             MinHeight = 0,
+            OverflowY = Overflow.Hidden,
             Children = [Viewport(), .. CalendarBesidePage ? PanelContents(info?.BonBon) : []]
         }, AboutDialog()]
     };

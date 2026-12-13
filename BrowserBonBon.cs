@@ -113,7 +113,7 @@ internal sealed partial class BrowserWindow
     private IEnumerable<Blob> BonBonControls()
     {
         var document = info?.BonBon;
-        if (BonBonMode)
+        if (BonBonMode && !ShortAppearancePanel)
         {
             yield return new Container
             {
@@ -142,7 +142,7 @@ internal sealed partial class BrowserWindow
             {
                 Key = "bonbon-panel",
                 Class = "browser-panel",
-                FlexShrink = bonBonPanel == BonBonPanel.Bookmarks ? 1 : 0,
+                FlexShrink = bonBonPanel is BonBonPanel.Appearance or BonBonPanel.Bookmarks ? 1 : 0,
                 MinHeight = 0,
                 Children =
                 [
@@ -153,6 +153,11 @@ internal sealed partial class BrowserWindow
                         Children =
                         [
                             new Text { Content = PanelTitle(), Class = "browser-panel-title", FlexGrow = 1 },
+                            .. bonBonPanel == BonBonPanel.Appearance ? new[]
+                            {
+                                BonBonCommand("Reset defaults", () => ApplyAppearance(Appearance.Default),
+                                    disabled: tabs!.Appearance == Appearance.Default)
+                            } : [],
                             Button("×", "Close panel", ClosePanel)
                         ]
                     },
