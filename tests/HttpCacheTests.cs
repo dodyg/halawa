@@ -130,7 +130,7 @@ public class HttpCacheTests
     }
 
     [Test]
-    public async Task WildcardVaryAndCookiesBypassStorage()
+    public async Task WildcardVaryBypassesStorageAndCookiesArePartitioned()
     {
         var server = new Server((request, count) => {
             var response = Reply(count.ToString(), "max-age=60");
@@ -144,7 +144,189 @@ public class HttpCacheTests
         request.Headers.Add("Cookie", "session=private");
         using var response = await client.SendAsync(request);
         await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo("3");
+        using var same = new HttpRequestMessage(HttpMethod.Get, "https://example.test/page");
+        same.Headers.Add("Cookie", "session=private");
+        using var cached = await client.SendAsync(same);
+        await Assert.That(await cached.Content.ReadAsStringAsync()).IsEqualTo("3");
         await Assert.That(await Get(client)).IsEqualTo("4");
+    }
+
+    [Test]
+    public async Task DiskCacheSurvivesRestartAndKeepsCredentialVariantsSeparate()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var server = new Server((request, count) => {
+                var response = Reply(request.Headers.Authorization?.Parameter ?? "anonymous", "max-age=600");
+                response.Headers.Vary.Add("Authorization");
+                return response;
+            });
+            async Task<string> Fetch(HttpClient client, string? token) {
+                using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.test/private");
+                if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                using var response = await client.SendAsync(request);
+                return await response.Content.ReadAsStringAsync();
+            }
+            using (var first = new HttpClient(new BrowserHttpCache(folder.FullName).Wrap(server), disposeHandler: false))
+            {
+                await Assert.That(await Fetch(first, "alpha-secret")).IsEqualTo("alpha-secret");
+                await Assert.That(await Fetch(first, "beta-secret")).IsEqualTo("beta-secret");
+            }
+            using (var reopened = new HttpClient(new BrowserHttpCache(folder.FullName).Wrap(server), disposeHandler: false))
+            {
+                await Assert.That(await Fetch(reopened, "alpha-secret")).IsEqualTo("alpha-secret");
+                await Assert.That(await Fetch(reopened, "beta-secret")).IsEqualTo("beta-secret");
+            }
+            await Assert.That(server.Count).IsEqualTo(2);
+            var metadata = string.Join("", Directory.GetFiles(folder.FullName, "*.meta").Select(File.ReadAllText));
+            await Assert.That(metadata.Contains("alpha-secret")).IsFalse();
+            await Assert.That(metadata.Contains("beta-secret")).IsFalse();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task LastModifiedProvidesHeuristicFreshness()
+    {
+        var server = new Server((_, count) => {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(count.ToString()) };
+            response.Headers.Date = DateTimeOffset.UtcNow;
+            response.Content.Headers.LastModified = DateTimeOffset.UtcNow.AddDays(-1);
+            return response;
+        });
+        using var client = new HttpClient(new BrowserHttpCache().Wrap(server));
+        await Assert.That(await Get(client)).IsEqualTo("1");
+        await Assert.That(await Get(client)).IsEqualTo("1");
+    }
+
+    [Test]
+    public async Task SetCookieIsNotReplayedFromCache()
+    {
+        var server = new Server((_, _) => {
+            var response = Reply("body", "max-age=600");
+            response.Headers.TryAddWithoutValidation("Set-Cookie", "session=secret; Path=/");
+            return response;
+        });
+        using var client = new HttpClient(new BrowserHttpCache().Wrap(server));
+        using var first = await client.GetAsync("https://example.test/page");
+        await Assert.That(first.Headers.Contains("Set-Cookie")).IsTrue();
+        using var second = await client.GetAsync("https://example.test/page");
+        await Assert.That(second.Headers.Contains("Set-Cookie")).IsFalse();
+        await Assert.That(server.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task CacheableErrorKeepsItsStatus()
+    {
+        var server = new Server((_, _) => {
+            var response = Reply("missing", "max-age=600");
+            response.StatusCode = HttpStatusCode.NotFound;
+            return response;
+        });
+        using var client = new HttpClient(new BrowserHttpCache().Wrap(server));
+        using var first = await client.GetAsync("https://example.test/missing");
+        using var second = await client.GetAsync("https://example.test/missing");
+        await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(second.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(await second.Content.ReadAsStringAsync()).IsEqualTo("missing");
+        await Assert.That(server.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task DiskCacheDoesNotPersistNoStoreOrIncompleteReads()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var server = new Server((request, count) => Reply(count.ToString(),
+                request.RequestUri!.AbsolutePath == "/secret" ? "no-store" : "max-age=600"));
+            using (var client = new HttpClient(new BrowserHttpCache(folder.FullName).Wrap(server)))
+            {
+                await Assert.That(await Get(client, "https://example.test/secret")).IsEqualTo("1");
+                using var partial = await client.GetAsync("https://example.test/incomplete", HttpCompletionOption.ResponseHeadersRead);
+            }
+            using (var reopened = new HttpClient(new BrowserHttpCache(folder.FullName).Wrap(server)))
+            {
+                await Assert.That(await Get(reopened, "https://example.test/secret")).IsEqualTo("3");
+                await Assert.That(await Get(reopened, "https://example.test/incomplete")).IsEqualTo("4");
+            }
+            await Assert.That(Directory.GetFiles(folder.FullName, "*.tmp").Length).IsEqualTo(0);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task DiskCacheStreamsLargeResponses()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var data = new byte[5 * 1024 * 1024];
+            Random.Shared.NextBytes(data);
+            var server = new Server((_, _) => {
+                var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
+                response.Headers.CacheControl = CacheControlHeaderValue.Parse("max-age=600");
+                return response;
+            });
+            using var client = new HttpClient(new BrowserHttpCache(folder.FullName).Wrap(server));
+            await Assert.That((await client.GetByteArrayAsync("https://example.test/large")).SequenceEqual(data)).IsTrue();
+            await Assert.That((await client.GetByteArrayAsync("https://example.test/large")).SequenceEqual(data)).IsTrue();
+            await Assert.That(server.Count).IsEqualTo(1);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task FullResponseCanServeSingleRangesAndHonorsIfRange()
+    {
+        var server = new Server((_, _) => Reply("0123456789", "max-age=600", "\"v1\""));
+        using var client = new HttpClient(new BrowserHttpCache().Wrap(server));
+        await Assert.That(await Get(client)).IsEqualTo("0123456789");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.test/page");
+        request.Headers.Range = new RangeHeaderValue(2, 5);
+        request.Headers.IfRange = new RangeConditionHeaderValue(EntityTagHeaderValue.Parse("\"v1\""));
+        using var partial = await client.SendAsync(request);
+        await Assert.That(partial.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+        await Assert.That(await partial.Content.ReadAsStringAsync()).IsEqualTo("2345");
+        await Assert.That(partial.Content.Headers.ContentRange?.ToString()).IsEqualTo("bytes 2-5/10");
+        using var mismatch = new HttpRequestMessage(HttpMethod.Get, "https://example.test/page");
+        mismatch.Headers.Range = new RangeHeaderValue(2, 5);
+        mismatch.Headers.IfRange = new RangeConditionHeaderValue(EntityTagHeaderValue.Parse("\"other\""));
+        using var result = await client.SendAsync(mismatch);
+        await Assert.That(await result.Content.ReadAsStringAsync()).IsEqualTo("0123456789");
+        await Assert.That(server.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task PartialResponseOnlyAnswersCoveredRangesAcrossRestart()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var server = new Server((request, _) => {
+                var response = Reply("23456", "max-age=600", "\"v1\"");
+                response.StatusCode = HttpStatusCode.PartialContent;
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(2, 6, 10);
+                return response;
+            });
+            async Task<(HttpStatusCode, string)> Fetch(HttpClient client, long from, long to) {
+                using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.test/page");
+                request.Headers.Range = new RangeHeaderValue(from, to);
+                using var response = await client.SendAsync(request);
+                return (response.StatusCode, await response.Content.ReadAsStringAsync());
+            }
+            using (var first = new HttpClient(new BrowserHttpCache(folder.FullName).Wrap(server)))
+                await Assert.That(await Fetch(first, 2, 6)).IsEqualTo((HttpStatusCode.PartialContent, "23456"));
+            using (var reopened = new HttpClient(new BrowserHttpCache(folder.FullName).Wrap(server)))
+            {
+                await Assert.That(await Fetch(reopened, 3, 4)).IsEqualTo((HttpStatusCode.PartialContent, "34"));
+                await Assert.That(server.Count).IsEqualTo(1);
+                await Fetch(reopened, 0, 1);
+                await Assert.That(server.Count).IsEqualTo(2);
+            }
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
     [Test]

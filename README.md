@@ -30,7 +30,7 @@ Open **⋯ → Appearance** to choose **System** (follow Windows), **Light**, or
 
 Enter an HTTP or HTTPS address in the toolbar. Addresses without a scheme use HTTPS. Tabs have separate page sessions with back and forward history, reload and stop, scrolling, keyboard input, and plain-text copy, cut, and paste.
 
-Halawa keeps a bounded HTTP response cache in memory across tabs until the app closes. It honors explicit freshness and validators for eligible GET responses, and revalidates on reload. Authenticated, cookie-bearing, partial, and oversized responses bypass the cache; responses without explicit freshness or validators are fetched again.
+Halawa keeps a bounded disk cache across tabs and restarts. It honors HTTP freshness and validators, estimates freshness from Last-Modified when needed, and revalidates on reload. Credential and cookie variants are isolated. Eligible single-range responses and files up to 256 MiB can be cached; larger files and unsupported range requests are fetched normally. Cache data is stored in `%LOCALAPPDATA%\Halawa\HttpCache`.
 
 | Shortcut | Action |
 | --- | --- |
