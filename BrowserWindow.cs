@@ -36,6 +36,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Run(token => worker = page.RunAsync(token));
         Host.PreviewKeyPressed += BrowserShortcut;
         Host.FocusChanged += WindowFocusChanged;
+        RefreshBookmarks();
+        Rebuild();
         BonBonMode = markdown;
         if (startupAddress is not null)
             Navigate(startupAddress);
@@ -55,6 +57,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
     {
         if (page is null)
             return;
+        if (active && seenBookmarkRevision != BonBonProfile.Shared.BookmarkRevision)
+            RefreshBookmarks();
         if (!active)
         {
             ClearLinkPreview();
@@ -83,7 +87,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Width = Length.Percent(100),
         Height = Length.Percent(100),
         Class = "browser-surface",
-        Children = [Toolbar(), .. BonBonControls(), .. StatusContent(), new Container
+        Children = [Toolbar(), BookmarkBar(), .. BonBonControls(), .. StatusContent(), new Container
         {
             FlexDirection = FlexDirection.Row,
             FlexGrow = 1,
@@ -124,6 +128,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             Button("→", "Forward", Forward, navigation is not null || info?.CanGoForward != true),
             Button(Loading ? "×" : "↻", Loading ? "Stop loading" : "Reload", ReloadOrStop,
                 !Loading && info?.Url is null),
+            PageDragHandle(),
             new TextField
             {
                 Handle = addressField,
@@ -137,6 +142,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             }.Build(),
             Button("Go", "Go to address", () => Navigate(address), Loading || string.IsNullOrWhiteSpace(address), ButtonVariant.Primary),
             BonBonButton(),
+            BookmarksMenu(),
             BrowserMenu()
         ]
     };
@@ -194,6 +200,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         AccessibilityName = "Web page",
         Class = "browser-surface",
         Cursor = pointerOverPage ? WebCursor(info?.Cursor) : Cursor.Default,
+        DragSource = hoveredLink is not null || draggedLink is not null ? new DragSource(_ =>
+        {
+            var item = draggedLink ?? hoveredLink;
+            return item is null ? null! : new DragData(item, DragEffect.Copy);
+        }, _ => Post(() => { draggedLink = null; Rebuild(); })) : null,
         OnFocus = (Action<FocusEvent>)(_ => SetPageFocus(Host.IsFocused)),
         OnBlur = (Action<FocusEvent>)(_ => SetPageFocus(false)),
         OnPointerEnter = _ => SetPointerOverPage(true),
@@ -259,6 +270,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
     private void Tick()
     {
         SkipRebuild();
+        if (seenBookmarkRevision != BonBonProfile.Shared.BookmarkRevision)
+        {
+            RefreshBookmarks();
+            Rebuild();
+        }
         UpdateViewport();
     }
 
@@ -498,6 +514,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         linkPreviewTimer?.Dispose();
         linkPreviewTimer = null;
         linkPreview = null;
+        hoveredLink = null;
     }
 
     private void ScheduleLinkPreview(Point point)
@@ -507,6 +524,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (linkPreview is not null)
         {
             linkPreview = null;
+            hoveredLink = null;
             Rebuild();
         }
         linkPreviewTimer = After(TimeSpan.FromMilliseconds(120), () =>
@@ -516,12 +534,13 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
                 return;
             page.Send(async (session, token) =>
             {
-                var target = await LinkAtAsync(session, page.BonBon, point, token);
+                var target = await LinkDetailsAtAsync(session, page.BonBon, point, token);
                 Post(() =>
                 {
                     if (version != linkPreviewVersion || !pointerOverPage || !CanInteract || !IsActive)
                         return;
-                    linkPreview = target?.AbsoluteUri;
+                    hoveredLink = target;
+                    linkPreview = target?.Url.AbsoluteUri;
                     Rebuild();
                 });
             });
@@ -538,9 +557,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (!CanInteract || ToMouseButton(e.Button) is not { } button)
             return;
 
+        draggedLink = button == MouseButton.Primary ? hoveredLink : null;
         ClearLinkPreview();
         Rebuild();
-        e.Capture();
+        if (draggedLink is null)
+            e.Capture();
         viewport.Focus();
         var (point, modifiers) = (e.Position, e.Modifiers);
         var newTab = tabs is not null && info?.BonBon is not null && button == MouseButton.Primary && modifiers.HasCtrl;
@@ -553,6 +574,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (!CanInteract || ToMouseButton(e.Button) is not { } button)
             return;
 
+        if (draggedLink is not null)
+        {
+            draggedLink = null;
+            Rebuild();
+        }
         var (point, modifiers) = (e.Position, e.Modifiers);
         var newTab = tabs is not null && info?.BonBon is not null && button == MouseButton.Primary && modifiers.HasCtrl;
         var context = info?.BonBon is not null && button == MouseButton.Secondary;

@@ -49,7 +49,7 @@ Before the fix, the dated page missed both settings from the [collection configu
 | Tabs | Implemented | [BrowserTabs.cs](BrowserTabs.cs) supports drag reordering. Ctrl-click opens links in a new tab. |
 | Find in page | Implemented | [BrowserBonBon.cs](BrowserBonBon.cs) handles Ctrl+F, Enter, Shift+Enter, and Escape. |
 | Calendar | Passed | The calendar uses OPML calendarYear, calendarMonth, and calendarDay entries. Switching from December to November and opening the November 30 post worked on Scripting News. |
-| Bookmarks | Partial | Ctrl+D and a flat list are available. Outline editing, submenus, separators, a bookmarks bar, and drag-and-drop bookmarking are missing. |
+| Bookmarks | Partial | Ctrl+D, a tree editor, nested menus, separators, a bookmarks bar, and in-window page/link drops are implemented. Link dragging uses the link-preview hit test, which cannot resolve some inline links. |
 | History | Partial | Newest-first history and back and forward controls are available. The documented Home command is missing. |
 | Link preview | Partial | Hovering shows the destination at the bottom left. Starling reports zero-size bounds for some inline links; in those cases Halawa can resolve a link only when its enclosing block has a single link. |
 | Browser and context menus | Partial | Open Data Folder, View Page Source, Open Link in New Tab, and Copy Link Address are available. Developer Tools and Inspect are missing. |

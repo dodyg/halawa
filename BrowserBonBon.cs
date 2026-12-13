@@ -19,7 +19,6 @@ internal sealed partial class BrowserWindow
     private string? currentStylesheet;
     private (Uri Socket, Uri Address)? watchedPage;
     private readonly List<ContentsLink> history = [];
-    private IReadOnlyDictionary<string, string> bookmarks = new Dictionary<string, string>();
     private readonly ElementHandle findField = new();
     private readonly ElementHandle siteSearchField = new();
     private Uri? selectedLink;
@@ -42,7 +41,6 @@ internal sealed partial class BrowserWindow
         {
             var document = info?.BonBon;
             items.AddRange([
-                MenuAction("bookmark", "Bookmarks", OpenBookmarks),
                 MenuAction("history", "History", () => TogglePanel(BonBonPanel.History)),
                 MenuAction("source", "View Page Source", () => OpenAddress(document!.Url, true, source: true), document is null),
                 new MenuItem { Id = "publishing-separator", Separator = true },
@@ -138,6 +136,8 @@ internal sealed partial class BrowserWindow
             {
                 Key = "bonbon-panel",
                 Class = "browser-panel",
+                FlexShrink = bonBonPanel == BonBonPanel.Bookmarks ? 1 : 0,
+                MinHeight = 0,
                 Children =
                 [
                     new Container
@@ -188,8 +188,7 @@ internal sealed partial class BrowserWindow
             Children = stylesheetNames.Select(style => BonBonCommand(style, () => ChooseStylesheet(style),
                 string.Equals(style, currentStylesheet, StringComparison.OrdinalIgnoreCase))).ToList()
         }],
-        BonBonPanel.Bookmarks => [BonBonCommand("Add Bookmark", SaveBookmark, disabled: document is null),
-            PageList(BookmarkEntries(), "Bookmarks", "Use Add Bookmark or Ctrl+D to save the current page.")],
+        BonBonPanel.Bookmarks => BookmarkEditor(),
         BonBonPanel.History => [PageList(history, "History", "Pages you visit in BonBon mode appear here.")],
         BonBonPanel.Find =>
         [new Container
@@ -277,7 +276,7 @@ internal sealed partial class BrowserWindow
 
     private bool BonBonShortcut(Key key, KeyModifiers modifiers)
     {
-        if (BonBonMode && key == Key.D && modifiers == KeyModifiers.Ctrl && info?.BonBon is not null)
+        if (key == Key.D && modifiers == KeyModifiers.Ctrl && info?.Url is not null)
             SaveBookmark();
         else if (key == Key.F && modifiers == KeyModifiers.Ctrl && info?.Url is not null)
             OpenFind();
@@ -320,7 +319,10 @@ internal sealed partial class BrowserWindow
         });
     }
 
-    internal static async Task<Uri?> LinkAtAsync(PageSession session, BonBonTransport transport, Point point, CancellationToken token)
+    internal static async Task<Uri?> LinkAtAsync(PageSession session, BonBonTransport transport, Point point, CancellationToken token) =>
+        (await LinkDetailsAtAsync(session, transport, point, token))?.Url;
+
+    private static async Task<BookmarkDrag?> LinkDetailsAtAsync(PageSession session, BonBonTransport transport, Point point, CancellationToken token)
     {
         var state = await session.GetStateAsync(token);
         point = new Point(point.X + state.ScrollX, point.Y + state.ScrollY);
@@ -354,7 +356,8 @@ internal sealed partial class BrowserWindow
         var href = link?.Element?.GetAttribute("href");
         if (href is null || !Uri.TryCreate(state.Url, UriKind.Absolute, out var pageUrl) || !Uri.TryCreate(pageUrl, href, out var resolved))
             return null;
-        return transport.ResolveLink(resolved.AbsoluteUri);
+        var target = transport.ResolveLink(resolved.AbsoluteUri);
+        return target is null ? null : new BookmarkDrag(target, string.IsNullOrWhiteSpace(link?.Name) ? target.AbsoluteUri : link.Name);
     }
 
     internal static IEnumerable<AxNode> AccessibilityNodes(AxNode root, string? query = null)
@@ -445,39 +448,6 @@ internal sealed partial class BrowserWindow
         history.Insert(0, new ContentsLink(document.Url, document.Title));
         if (history.Count > 100)
             history.RemoveAt(100);
-    }
-
-    private IReadOnlyList<ContentsLink> BookmarkEntries() => bookmarks.Where(entry => Uri.TryCreate(entry.Key, UriKind.Absolute, out var uri) &&
-            BonBonDocument.WebUri(uri) is not null)
-        .Select(entry => new ContentsLink(new Uri(entry.Key), entry.Value)).ToArray();
-
-    private void OpenBookmarks()
-    {
-        TogglePanel(BonBonPanel.Bookmarks);
-        if (bonBonPanel == BonBonPanel.Bookmarks)
-            RefreshBookmarks();
-    }
-
-    private void RefreshBookmarks() => RunBackground(_ =>
-    {
-        var saved = BonBonProfile.Shared.Settings().Bookmarks;
-        Post(() => bookmarks = saved);
-    });
-
-    private void SaveBookmark()
-    {
-        if (info?.BonBon is not { } document)
-            return;
-        RunBackground(_ =>
-        {
-            BonBonProfile.Shared.SaveBookmark(document.Url.AbsoluteUri, document.Title);
-            var saved = BonBonProfile.Shared.Settings().Bookmarks;
-            Post(() =>
-            {
-                bookmarks = saved;
-                ShowNotice("Bookmark saved");
-            });
-        });
     }
 
     private void EnableBonBonProtocol() => RunBackground(_ =>

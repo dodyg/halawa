@@ -29,7 +29,9 @@ internal sealed class BonBonProfile
     private readonly Lock fileGate = new();
     private bool initialized;
     private int styleRevision;
+    private int bookmarkRevision;
     public int StyleRevision => Volatile.Read(ref styleRevision);
+    public int BookmarkRevision => Volatile.Read(ref bookmarkRevision);
     public string Folder { get; }
     private string StyleFolder => Path.Combine(Folder, "stylesheets");
     private string SettingsFile => Path.Combine(Folder, "config.json");
@@ -104,12 +106,57 @@ internal sealed class BonBonProfile
 
     public void SaveBookmark(string url, string title)
     {
+        UpdateBookmarks(nodes =>
+        {
+            var existing = EnumerateBookmarks(nodes).FirstOrDefault(node => node.Url == url);
+            if (existing is not null) existing.Title = title;
+            else nodes.Add(new BookmarkNode { Title = title, Url = url });
+            return true;
+        });
+    }
+
+    private static IEnumerable<BookmarkNode> EnumerateBookmarks(IEnumerable<BookmarkNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            yield return node;
+            foreach (var child in EnumerateBookmarks(node.Children)) yield return child;
+        }
+    }
+
+    private static List<BookmarkNode> MigrateBookmarks(BonBonSettings settings)
+    {
+        if (settings.BookmarkTree is not null) return settings.BookmarkTree;
+        var nodes = new List<BookmarkNode> { BookmarkOutline.Bar() };
+        foreach (var (url, title) in settings.Bookmarks)
+            nodes.Add(new BookmarkNode
+            {
+                Id = "legacy-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url))),
+                Url = url, Title = title
+            });
+        return nodes;
+    }
+
+    public (List<BookmarkNode> Nodes, int Revision) BookmarkSnapshot()
+    {
+        Initialize();
+        lock (fileGate)
+            return (MigrateBookmarks(ReadSettings()), bookmarkRevision);
+    }
+
+    public List<BookmarkNode> Bookmarks() => BookmarkSnapshot().Nodes;
+
+    public bool UpdateBookmarks(Func<List<BookmarkNode>, bool> change)
+    {
         Initialize();
         lock (fileGate)
         {
             var settings = ReadSettings();
-            settings.Bookmarks[url] = title;
-            WriteSettings(settings);
+            var nodes = MigrateBookmarks(settings);
+            if (!change(nodes)) return false;
+            WriteSettings(settings with { BookmarkTree = nodes });
+            Interlocked.Increment(ref bookmarkRevision);
+            return true;
         }
     }
 
@@ -140,4 +187,6 @@ internal sealed record BonBonSettings
         ["application/json"] = "json", ["text/javascript"] = "js", ["application/javascript"] = "js"
     };
     public Dictionary<string, string> Bookmarks { get; init; } = new();
+    public List<BookmarkNode>? BookmarkTree { get; init; }
+    [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalSettings { get; init; }
 }
