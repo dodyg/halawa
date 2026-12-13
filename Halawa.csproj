@@ -9,7 +9,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
+    <Compile Remove="benchmarks/**/*.cs" />
     <InternalsVisibleTo Include="Halawa.Tests" />
+    <InternalsVisibleTo Include="Halawa.Benchmarks" />
     <PackageReference Include="Goo" Version="0.33.1" />
     <PackageReference Include="Goo.Widgets" Version="0.24.0" />
     <PackageReference Include="Starling.Engine" Version="0.9.0" />

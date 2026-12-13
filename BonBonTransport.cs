@@ -38,6 +38,14 @@ internal sealed partial class BonBonTransport : DelegatingHandler
     };
 
     public string Open(Uri address, bool source = false) => Route(source ? "source" : "read", address).AbsoluteUri;
+    public void PrepareSite(Uri address) => _ = PrepareSiteAsync(address);
+
+    private async Task PrepareSiteAsync(Uri address)
+    {
+        try { await sites.GetAsync(address, lifetime.Token); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception) { /* The actual navigation will report any failure. */ }
+    }
     public string OpenPreview(EditorReturn content)
     {
         Volatile.Write(ref preview, content);
@@ -332,11 +340,13 @@ internal sealed partial class BonBonTransport : DelegatingHandler
     {
         var (body, fields) = BonBonDocument.SplitFrontMatter(source);
         title = fields.GetValueOrDefault("title", title);
-        var site = await sites.GetAsync(canonical, token);
+        var siteTask = sites.GetAsync(canonical, token);
+        var markdownHtml = BonBonDocument.MarkdownHtml(body, fields);
+        var site = await siteTask;
         var (previous, next) = site.Neighbors(canonical);
         previous = BonBonDocument.Resolve(canonical, fields.GetValueOrDefault("urlPrev")) ?? previous;
         next = BonBonDocument.Resolve(canonical, fields.GetValueOrDefault("urlNext")) ?? next;
-        var html = BonBonDocument.Rewrite(BonBonDocument.MarkdownHtml(body, fields), canonical, route,
+        var html = BonBonDocument.Rewrite(markdownHtml, canonical, route,
             BonBonDocument.Resolve(canonical, fields.GetValueOrDefault("link")),
             address => site.MapMirror(address) is { } mapped ? Route("follow", mapped, address).AbsoluteUri : Route("follow", address).AbsoluteUri,
             address => Route("image", address).AbsoluteUri);

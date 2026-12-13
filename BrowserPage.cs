@@ -55,6 +55,7 @@ internal sealed class BrowserPage
             Uri.TryCreate(download.Url, UriKind.Absolute, out var url) && BonBonDocument.WebUri(url) is not null)
         {
             // The original response did not commit a page. Let BonBon negotiate and load the final URL.
+            BonBon.PrepareSite(url);
             return new(page.NavigateAsync(BonBon.Open(url), token));
         }
 
