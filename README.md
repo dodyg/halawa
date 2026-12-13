@@ -30,6 +30,8 @@ Open **⋯ → Appearance** to choose **System** (follow Windows), **Light**, or
 
 Enter an HTTP or HTTPS address in the toolbar. Addresses without a scheme use HTTPS. Tabs have separate page sessions with back and forward history, reload and stop, scrolling, keyboard input, and plain-text copy, cut, and paste.
 
+Halawa keeps a bounded HTTP response cache in memory across tabs until the app closes. It honors explicit freshness and validators for eligible GET responses, and revalidates on reload. Authenticated, cookie-bearing, partial, and oversized responses bypass the cache; responses without explicit freshness or validators are fetched again.
+
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+L` | Select the address |

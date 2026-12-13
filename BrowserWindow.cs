@@ -347,7 +347,10 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             RunNavigation(async (session, token) =>
             {
                 var old = preserveScroll ? await session.GetStateAsync(token) : null;
-                var result = await session.ReloadAsync(token);
+                Result<PageState, RenderError> result;
+                page!.BonBon.RevalidatePage = true;
+                try { result = await session.ReloadAsync(token); }
+                finally { page!.BonBon.RevalidatePage = false; }
                 if (old is not null && result.IsOk && (old.ScrollX != 0 || old.ScrollY != 0))
                     await session.ScrollToAsync(old.ScrollX, old.ScrollY, token);
                 return result;

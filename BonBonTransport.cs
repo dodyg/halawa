@@ -8,10 +8,11 @@ namespace Halawa;
 internal sealed partial class BonBonTransport : DelegatingHandler
 {
     private readonly Uri origin = new($"https://{Guid.NewGuid():N}.invalid/");
-    private readonly HttpClient web = new(CreateHandler(redirects: true)) { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly HttpClient web;
     private readonly CancellationTokenSource lifetime = new();
     private readonly BonBonProfile profile;
     private readonly BonBonSite sites;
+    private readonly BrowserCachePolicy cachePolicy;
     private readonly Action<BonBonAction> action;
     private readonly ConcurrentDictionary<string, BonBonPageInfo> pages = new();
     private readonly Queue<string> pageOrder = new();
@@ -20,9 +21,16 @@ internal sealed partial class BonBonTransport : DelegatingHandler
     public int PageRevision => Volatile.Read(ref pageRevision);
     private EditorReturn? preview;
     public volatile bool FollowInNewTab;
+    public bool RevalidatePage { get => cachePolicy.Revalidate; set => cachePolicy.Revalidate = value; }
 
-    public BonBonTransport(BonBonProfile profile, Action<BonBonAction> action) : base(CreateHandler(redirects: false))
+    public BonBonTransport(BonBonProfile profile, Action<BonBonAction> action)
+        : this(profile, action, BrowserHttpCache.Shared, new BrowserCachePolicy()) { }
+
+    private BonBonTransport(BonBonProfile profile, Action<BonBonAction> action, BrowserHttpCache cache, BrowserCachePolicy policy)
+        : base(cache.Wrap(CreateHandler(redirects: false), policy))
     {
+        cachePolicy = policy;
+        web = new HttpClient(cache.Wrap(CreateHandler(redirects: true), policy)) { Timeout = TimeSpan.FromSeconds(20) };
         this.profile = profile;
         this.action = action;
         sites = new BonBonSite(web, lifetime.Token);

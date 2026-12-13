@@ -62,8 +62,8 @@ public class BonBonTests
         var local = await site.GetAsync(new Uri("https://site.example/blog/2026/local/post.md"), CancellationToken.None);
         await Assert.That(local.Search?.AbsolutePath).IsEqualTo("/local-search");
         await Assert.That(local.UpdateSocket).IsEqualTo(info.UpdateSocket);
-        await Assert.That(handler.Requests["/blog/.well-known/bonbon.json"]).IsEqualTo(1);
-        await Assert.That(handler.Requests["/dates.opml"]).IsEqualTo(1);
+        await Assert.That(handler.Requests["/blog/.well-known/bonbon.json"]).IsEqualTo(2);
+        await Assert.That(handler.Requests["/dates.opml"]).IsEqualTo(2);
     }
 
     [Test]

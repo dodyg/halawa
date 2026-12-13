@@ -46,11 +46,12 @@ internal sealed class BonBonSite(HttpClient http, CancellationToken lifetime)
         Lazy<Task<SiteInfo>> entry = null!;
         entry = new Lazy<Task<SiteInfo>>(async () =>
         {
-            var (site, retry) = await LoadAsync(folder, lifetime);
-            // Evict this exact load even if its original caller stopped waiting.
-            if (retry)
+            try { return (await LoadAsync(folder, lifetime)).Site; }
+            finally
+            {
+                // Coalesce concurrent discovery only. HTTP freshness belongs to the transport.
                 sites.TryRemove(KeyValuePair.Create(folder, entry));
-            return site;
+            }
         });
         return entry;
     }
