@@ -99,6 +99,8 @@ internal sealed partial class BrowserWindow
         var items = new List<MenuItem>
         {
             MenuAction("bookmark-add", "Add Bookmark", SaveBookmark, CurrentBookmark() is null, "Ctrl+D"),
+            MenuAction("bookmark-add-bar", "Add Current Page to Bookmarks Bar",
+                () => { if (CurrentBookmark() is { } item) AddToBookmarkBar(item); }, CurrentBookmark() is null),
             MenuAction("bookmark-edit", "Edit Bookmarks", OpenBookmarks)
         };
         if (bookmarkNodes.Count != 0)
@@ -114,31 +116,31 @@ internal sealed partial class BrowserWindow
         }.Build();
     }
 
-    private Blob BookmarkBar()
+    private bool HasBookmarkBar => BookmarkOutline.Find(bookmarkNodes, BookmarkOutline.BarId)?.Children.Count > 0;
+
+    private IEnumerable<Blob> BookmarkBar()
     {
         var bar = BookmarkOutline.Find(bookmarkNodes, BookmarkOutline.BarId);
+        if (bar is null || bar.Children.Count == 0)
+            yield break;
         var children = new List<Blob>();
-        if (bar is not null)
+        foreach (var node in bar.Children)
         {
-            foreach (var node in bar.Children)
-            {
-                if (node.IsSeparator)
-                    children.Add(new Text { Content = "│", Class = "browser-help" });
-                else if (node.IsFolder)
-                    children.Add(new MenuButton
-                    {
-                        Trigger = new Text { Content = node.Title, TextMaxLines = 1, TextTrimming = TextTrimming.Ellipsis },
-                        AccessibilityName = node.Title, Items = node.Children.Select(BookmarkMenuItem).ToArray(),
-                        Disabled = node.Children.Count == 0, Variant = ButtonVariant.Ghost,
-                        Style = new Style { FlexShrink = 0, MaxWidth = 180, Padding = Edges.Horizontal(8) }
-                    }.Build());
-                else
-                    children.Add(BonBonCommand(node.Title, () => OpenBookmark(node.Url), disabled:
-                        !Uri.TryCreate(node.Url, UriKind.Absolute, out var target) || BonBonDocument.WebUri(target) is null));
-            }
+            if (node.IsSeparator)
+                children.Add(new Text { Content = "│", Class = "browser-help" });
+            else if (node.IsFolder)
+                children.Add(new MenuButton
+                {
+                    Trigger = new Text { Content = node.Title, TextMaxLines = 1, TextTrimming = TextTrimming.Ellipsis },
+                    AccessibilityName = node.Title, Items = node.Children.Select(BookmarkMenuItem).ToArray(),
+                    Disabled = node.Children.Count == 0, Variant = ButtonVariant.Ghost,
+                    Style = new Style { FlexShrink = 0, MaxWidth = 180, Padding = Edges.Horizontal(8) }
+                }.Build());
+            else
+                children.Add(BonBonCommand(node.Title, () => OpenBookmark(node.Url), disabled:
+                    !Uri.TryCreate(node.Url, UriKind.Absolute, out var target) || BonBonDocument.WebUri(target) is null));
         }
-        if (children.Count == 0) children.Add(new Text { Content = "Drop a link or page here", Class = "browser-help" });
-        return new Container
+        yield return new Container
         {
             Key = "bookmarks-bar", Class = "browser-toolbar", FlexDirection = FlexDirection.Row,
             AlignItems = AlignItems.Center, MinHeight = 32, FlexShrink = 0, OverflowX = Overflow.Scroll,
@@ -153,7 +155,9 @@ internal sealed partial class BrowserWindow
     {
         var bar = BookmarkOutline.Find(nodes, BookmarkOutline.BarId);
         if (bar is null) { bar = BookmarkOutline.Bar(); nodes.Insert(0, bar); }
-        bar.Children.Add(new BookmarkNode { Title = item.Title, Url = item.Url.AbsoluteUri });
+        var existing = bar.Children.FirstOrDefault(node => node.Url == item.Url.AbsoluteUri);
+        if (existing is not null) existing.Title = item.Title;
+        else bar.Children.Add(new BookmarkNode { Title = item.Title, Url = item.Url.AbsoluteUri });
         return true;
     }, "Added to bookmarks bar");
 

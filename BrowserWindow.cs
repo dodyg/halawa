@@ -87,7 +87,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Width = Length.Percent(100),
         Height = Length.Percent(100),
         Class = "browser-surface",
-        Children = [Toolbar(), BookmarkBar(), .. BonBonControls(), .. StatusContent(), new Container
+        Children = [Toolbar(), .. BookmarkBar(), .. BonBonControls(), .. StatusContent(), new Container
         {
             FlexDirection = FlexDirection.Row,
             FlexGrow = 1,
@@ -128,7 +128,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             Button("→", "Forward", Forward, navigation is not null || info?.CanGoForward != true),
             Button(Loading ? "×" : "↻", Loading ? "Stop loading" : "Reload", ReloadOrStop,
                 !Loading && info?.Url is null),
-            PageDragHandle(),
+            .. HasBookmarkBar ? new[] { PageDragHandle() } : [],
             new TextField
             {
                 Handle = addressField,
@@ -200,7 +200,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         AccessibilityName = "Web page",
         Class = "browser-surface",
         Cursor = pointerOverPage ? WebCursor(info?.Cursor) : Cursor.Default,
-        DragSource = hoveredLink is not null || draggedLink is not null ? new DragSource(_ =>
+        DragSource = HasBookmarkBar && (hoveredLink is not null || draggedLink is not null) ? new DragSource(_ =>
         {
             var item = draggedLink ?? hoveredLink;
             return item is null ? null! : new DragData(item, DragEffect.Copy);
@@ -557,7 +557,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (!CanInteract || ToMouseButton(e.Button) is not { } button)
             return;
 
-        draggedLink = button == MouseButton.Primary ? hoveredLink : null;
+        draggedLink = button == MouseButton.Primary && HasBookmarkBar ? hoveredLink : null;
         ClearLinkPreview();
         Rebuild();
         if (draggedLink is null)
