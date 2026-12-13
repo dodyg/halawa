@@ -96,6 +96,28 @@ public class BonBonTests
     }
 
     [Test]
+    public async Task HomePageDefaultsAndRespectsProfileConfiguration()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = new BonBonProfile(folder.FullName);
+            await Assert.That(profile.Settings().HomeAddress?.AbsoluteUri).IsEqualTo("https://dave.writersweb.org/");
+            File.WriteAllText(Path.Combine(folder.FullName, "config.json"), """
+                {"urlHomePage":"https://example.test/home.md","stylesheet":"reader"}
+                """);
+            await Assert.That(profile.Settings().HomeAddress?.AbsoluteUri).IsEqualTo("https://example.test/home.md");
+            profile.SelectStylesheet("book");
+            await Assert.That(new BonBonProfile(folder.FullName).Settings().HomeAddress?.AbsoluteUri).IsEqualTo("https://example.test/home.md");
+            File.WriteAllText(Path.Combine(folder.FullName, "config.json"), """{"urlHomePage":"javascript:alert(1)"}""");
+            await Assert.That(profile.Settings().HomeAddress).IsNull();
+            File.WriteAllText(Path.Combine(folder.FullName, "config.json"), """{"urlHomePage":"https://user:pass@example.test/"}""");
+            await Assert.That(profile.Settings().HomeAddress).IsNull();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Test]
     public async Task NewProfileUsesReaderAndPreservesExistingStyles()
     {
         var folder = Directory.CreateTempSubdirectory();

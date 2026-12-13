@@ -477,7 +477,9 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
 
         if (BonBonShortcut(key, modifiers))
             return true;
-        if (key == Key.L && modifiers == KeyModifiers.Ctrl)
+        if (key == Key.H && modifiers == (KeyModifiers.Ctrl | KeyModifiers.Shift))
+            GoHome();
+        else if (key == Key.L && modifiers == KeyModifiers.Ctrl)
         {
             addressField.Focus();
             addressField.SelectText(0, address.Length);

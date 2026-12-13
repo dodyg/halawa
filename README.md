@@ -36,6 +36,7 @@ Halawa keeps a bounded disk cache across tabs and restarts. It honors HTTP fresh
 | --- | --- |
 | `Ctrl+L` | Select the address |
 | `Alt+Left` / `Alt+Right` | Go back or forward |
+| `Ctrl+Shift+H` | Open the configured home page |
 | `F5` / `Ctrl+R` | Reload the page, or stop an active load |
 | `Esc` | Stop an active load |
 | `Ctrl+T` / `Ctrl+W` | Open or close a tab |
@@ -49,7 +50,7 @@ Use **Calendar** to browse published dates on sites with dated OPML entries. **R
 
 Halawa opens `.md` and `.markdown` addresses in BonBon mode. It also switches to BonBon when an ordinary navigation returns a Markdown document, even for a folder URL. Try `https://dave.writersweb.org/scripting/`.
 
-BonBon negotiates Markdown over HTTP and HTTPS, expands front matter macros, and supports relative links, captions, OPML contents, site search, mirrors, and live updates on sites that publish the corresponding metadata. Markdown authors cannot run scripts or set the page’s stylesheet. A linked HTML page with a Markdown alternate opens in the reader. Other HTML links open in the Windows default browser. Typed HTML addresses in BonBon mode show escaped source when there is no Markdown alternate. The reader also displays raster images, PDF pages, and text files, and offers other files as downloads.
+BonBon negotiates Markdown over HTTP and HTTPS, expands front matter macros, and supports relative links, captions, OPML contents, site search, mirrors, and live updates on sites that publish the corresponding metadata. Markdown authors cannot run scripts or set the page’s stylesheet. A linked HTML page with a Markdown alternate opens in the reader. Other HTML links open in the Windows default browser. Typed HTML addresses in BonBon mode show escaped source when there is no Markdown alternate. The reader also displays raster images, PDF pages, and text files, and offers other files as downloads. Set `urlHomePage` in the BonBon `config.json` to choose the Home destination; it defaults to `https://dave.writersweb.org/`.
 
 Use **Styles** in the BonBon toolbar. The **Bookmarks** menu offers **Add Bookmark** and **Edit Bookmarks**; `Ctrl+D` saves the current page. In the editor, select a folder to add items inside it, drag rows to reorder them, and edit a selected item's title or address. Select a bookmark on the bar and choose **Remove from bar** to keep it in the Bookmarks menu. Use **Add Current Page to Bookmarks Bar** to show the bar below the address field. Once visible, drag the page icon or a page link onto the bar to add it. Ctrl-click opens a BonBon link in a new tab. The browser menu contains **History**, **View Page Source**, and BonBon setup commands. Use **Open Data Folder** for the selected stylesheet, custom CSS, bookmark settings, and file handlers. Its default path is `%LOCALAPPDATA%\Halawa\BonBon`.
 

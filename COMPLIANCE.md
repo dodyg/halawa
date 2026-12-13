@@ -50,7 +50,7 @@ Before the fix, the dated page missed both settings from the [collection configu
 | Find in page | Implemented | [BrowserBonBon.cs](BrowserBonBon.cs) handles Ctrl+F, Enter, Shift+Enter, and Escape. |
 | Calendar | Passed | The calendar uses OPML calendarYear, calendarMonth, and calendarDay entries. Switching from December to November and opening the November 30 post worked on Scripting News. |
 | Bookmarks | Partial | Ctrl+D, a tree editor, nested menus, separators, a bookmarks bar, and in-window page/link drops are implemented. Link dragging uses the link-preview hit test, which cannot resolve some inline links. |
-| History | Partial | Newest-first history and back and forward controls are available. The documented Home command is missing. |
+| History | Implemented | Newest-first BonBon history, Home, Back, and Forward are available. Home uses `urlHomePage` from the BonBon configuration and supports Ctrl+Shift+H. |
 | Link preview | Partial | Hovering shows the destination at the bottom left. Starling reports zero-size bounds for some inline links; in those cases Halawa can resolve a link only when its enclosing block has a single link. |
 | Browser and context menus | Partial | Open Data Folder, View Page Source, Open Link in New Tab, and Copy Link Address are available. Developer Tools and Inspect are missing. |
 | Stylesheets | Partial | [BonBonProfile.cs](BonBonProfile.cs) defaults to Reader for new profiles and preserves existing CSS and selections. Selecting a style reloads the page. |
