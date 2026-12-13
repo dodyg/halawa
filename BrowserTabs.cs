@@ -11,6 +11,7 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
     private Tab active;
     private Tab? tabToReveal;
     private int nextId;
+    private NativeWindowWorkarounds? nativeWindowWorkarounds;
 
     public BrowserTabs(string? startupAddress)
     {
@@ -29,8 +30,17 @@ internal sealed class BrowserTabs : Cell, IAsyncDisposable
         return tab;
     }
 
-    protected override void Mounted() => Host.PreviewKeyPressed += Shortcut;
-    protected override void Unmounting() => Host.PreviewKeyPressed -= Shortcut;
+    protected override void Mounted()
+    {
+        nativeWindowWorkarounds = NativeWindowWorkarounds.Install(Host.NativeHandle.Handle);
+        Host.PreviewKeyPressed += Shortcut;
+    }
+
+    protected override void Unmounting()
+    {
+        nativeWindowWorkarounds?.Dispose();
+        Host.PreviewKeyPressed -= Shortcut;
+    }
 
     protected override Blob Build() => new Container
     {

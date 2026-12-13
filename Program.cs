@@ -16,6 +16,7 @@ internal static class Program
                 Title = "Halawa",
                 Size = new LayoutSize(1200, 800),
                 MinSize = new LayoutSize(480, 320),
+                Resizable = true,
                 Theme = browser.Appearance.Preset.Create(),
                 ThemeMode = browser.Appearance.Mode,
                 Root = browser
