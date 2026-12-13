@@ -73,6 +73,11 @@ internal sealed record BrowserTheme(string Name, Palette Light, Palette Dark)
             BackgroundColor = surface, Padding = 8, Gap = 4, BorderColor = border, BorderWidth = Edges.Only(bottom: 1)
         });
         theme.SetClass("browser-help", new Style { Color = muted, FontSize = 13, Padding = 6 });
+        theme.SetClass("browser-link-preview", new Style
+        {
+            BackgroundColor = chrome, Padding = 6, BorderColor = border, BorderWidth = 1
+        });
+        theme.SetClass("browser-link-preview-text", new Style { Color = ink, FontSize = 13 });
         theme.SetClass("browser-panel-title", new Style { Color = ink, FontSize = 14 });
         theme.SetClass("browser-error", new Style { BackgroundColor = errorSurface, Padding = 8, Gap = 6 });
         theme.SetClass("browser-error-text", new Style { Color = errorInk, FontSize = 13 });

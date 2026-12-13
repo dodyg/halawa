@@ -17,6 +17,9 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
     private string? error;
     private string? notice;
     private WindowTimer? noticeTimer;
+    private WindowTimer? linkPreviewTimer;
+    private string? linkPreview;
+    private int linkPreviewVersion;
     private bool editingAddress;
     private CancellationTokenSource? navigation;
     private bool pointerOverPage;
@@ -45,6 +48,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         Host.PreviewKeyPressed -= BrowserShortcut;
         Host.FocusChanged -= WindowFocusChanged;
         StopFrameTimer();
+        ClearLinkPreview();
     }
 
     public void ActivationChanged(bool active)
@@ -53,6 +57,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             return;
         if (!active)
         {
+            ClearLinkPreview();
             StopFrameTimer();
             SetPageFocus(false);
         }
@@ -193,7 +198,14 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         OnBlur = (Action<FocusEvent>)(_ => SetPageFocus(false)),
         OnPointerEnter = _ => SetPointerOverPage(true),
         OnPointerLeave = _ => SetPointerOverPage(false),
-        OnPointerMove = e => { if (CanInteract) page!.Move(e.Position); },
+        OnPointerMove = e =>
+        {
+            if (CanInteract)
+            {
+                page!.Move(e.Position);
+                ScheduleLinkPreview(e.Position);
+            }
+        },
         OnPointerDown = (Action<PointerEvent>)PointerDown,
         OnPointerUp = (Action<PointerEvent>)PointerUp,
         OnPointerCancel = (Action<PointerEvent>)(_ =>
@@ -214,7 +226,14 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
                 });
         }),
         Children = info?.Url is null ? [StartPage()] :
-        [new Goo.Image { Source = page!.Image, Fit = ContentFit.Fill, Width = Length.Percent(100), Height = Length.Percent(100) }]
+        [new Goo.Image { Source = page!.Image, Fit = ContentFit.Fill, Width = Length.Percent(100), Height = Length.Percent(100) },
+            .. linkPreview is null ? [] : new[] { new Container
+            {
+                Key = "link-preview", Position = PositionType.Absolute, Left = 0, Bottom = 0, MaxWidth = Length.Percent(80),
+                HitTestSelf = false, Class = "browser-link-preview", ZIndex = 1,
+                Children = [new Text { Content = linkPreview, Class = "browser-link-preview-text", TextMaxLines = 1,
+                    TextTrimming = TextTrimming.Ellipsis }]
+            } }]
     };
 
     private Container StartPage() => new()
@@ -263,7 +282,10 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         {
             var changedAddress = next.Url != info?.Url;
             if (changedAddress)
+            {
+                ClearLinkPreview();
                 error = null;
+            }
             if (next.BonBon?.Warning is { } warning)
                 error = warning;
             if (changedAddress && !editingAddress)
@@ -363,6 +385,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (navigation is not null || page is null)
             return false;
 
+        ClearLinkPreview();
         UpdateViewport();
         var request = new CancellationTokenSource();
         var accepted = page.Send(async (session, token) =>
@@ -464,7 +487,45 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
     private void SetPointerOverPage(bool value)
     {
         pointerOverPage = value;
+        if (!value)
+            ClearLinkPreview();
         Rebuild();
+    }
+
+    private void ClearLinkPreview()
+    {
+        linkPreviewVersion++;
+        linkPreviewTimer?.Dispose();
+        linkPreviewTimer = null;
+        linkPreview = null;
+    }
+
+    private void ScheduleLinkPreview(Point point)
+    {
+        var version = ++linkPreviewVersion;
+        linkPreviewTimer?.Dispose();
+        if (linkPreview is not null)
+        {
+            linkPreview = null;
+            Rebuild();
+        }
+        linkPreviewTimer = After(TimeSpan.FromMilliseconds(120), () =>
+        {
+            linkPreviewTimer = null;
+            if (!pointerOverPage || !CanInteract || !IsActive || page is null)
+                return;
+            page.Send(async (session, token) =>
+            {
+                var target = await LinkAtAsync(session, page.BonBon, point, token);
+                Post(() =>
+                {
+                    if (version != linkPreviewVersion || !pointerOverPage || !CanInteract || !IsActive)
+                        return;
+                    linkPreview = target?.AbsoluteUri;
+                    Rebuild();
+                });
+            });
+        });
     }
 
     private void SetPageFocus(bool focused) => page?.Send((session, token) =>
@@ -477,6 +538,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (!CanInteract || ToMouseButton(e.Button) is not { } button)
             return;
 
+        ClearLinkPreview();
+        Rebuild();
         e.Capture();
         viewport.Focus();
         var (point, modifiers) = (e.Position, e.Modifiers);
@@ -498,7 +561,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             if (context)
             {
                 await session.CancelPointerAsync(token);
-                var target = await LinkAtAsync(session, point, token);
+                var target = await LinkAtAsync(session, page.BonBon, point, token);
                 Post(() =>
                 {
                     selectedLink = target;
@@ -524,6 +587,8 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (!CanInteract)
             return;
 
+        ClearLinkPreview();
+        Rebuild();
         e.PreventDefault();
         var (point, delta) = (e.Position, e.Delta);
         var horizontal = e.Modifiers.HasShift && delta.X == 0;
@@ -536,6 +601,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         if (!CanInteract || e.IsComposing)
             return false;
 
+        if (linkPreview is not null)
+        {
+            ClearLinkPreview();
+            Rebuild();
+        }
         var modifiers = e.Modifiers;
         if (modifiers == KeyModifiers.Ctrl && e.Key is Key.C or Key.X or Key.V)
             return ClipboardKey(e.Key);

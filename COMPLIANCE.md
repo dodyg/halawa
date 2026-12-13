@@ -1,6 +1,6 @@
 # Halawa compatibility with BonBon 0.6.46
 
-**Partially compliant as of December 12, 2026.** Halawa supports Markdown reading, collection settings on nested pages, and calendar navigation. Remaining gaps include bookmark management, link previews, syntax coloring, and window-wide styling.
+**Partially compliant.** Halawa supports Markdown reading, collection settings on nested pages, calendar navigation, and link previews. Remaining gaps include bookmark management, some link previews, syntax coloring, and window-wide styling.
 
 This review compares the Halawa working tree with the November 13, 2026 draft of the [BonBon 0.6.46 guide](https://github.com/scripting/BonBon/blob/main/docs/bonbonSkillFromClaude.md). It excludes the “Getting it” section.
 
@@ -38,7 +38,7 @@ Before the fix, the dated page missed both settings from the [collection configu
 | Relative links and pictures | Passed | Relative addresses resolved and standalone images produced captions. Centering and right floats were reviewed in CSS only. |
 | Previous and next pages | Passed | Explicit links and neighbors from the outline worked. |
 | Folder URLs | Passed | The reader used `Content-Location` to match a folder response to its outline entry. |
-| OPML includes and caching | Passed | Included entries resolved and repeat visits reused the root outline in the same reader session. |
+| OPML includes and caching | Passed | Included entries resolve. Concurrent discovery is coalesced, and subsequent requests follow HTTP cache directives. |
 | Site search, mirrors, and live updates | Passed | Query construction, mirror mapping, WebSocket watch and update handling, and parent folder inheritance passed. See the discovery limit above. |
 | `cname` | Missing | [BonBonSite.cs](BonBonSite.cs) does not read this field. The guide describes it as a publishing preference and specifies no browser action. |
 
@@ -51,7 +51,7 @@ Before the fix, the dated page missed both settings from the [collection configu
 | Calendar | Passed | The calendar uses OPML calendarYear, calendarMonth, and calendarDay entries. Switching from December to November and opening the November 30 post worked on Scripting News. |
 | Bookmarks | Partial | Ctrl+D and a flat list are available. Outline editing, submenus, separators, a bookmarks bar, and drag-and-drop bookmarking are missing. |
 | History | Partial | Newest-first history and back and forward controls are available. The documented Home command is missing. |
-| Link preview | Missing | Hovering over a link has no bottom-left address preview. |
+| Link preview | Partial | Hovering shows the destination at the bottom left. Starling reports zero-size bounds for some inline links; in those cases Halawa can resolve a link only when its enclosing block has a single link. |
 | Browser and context menus | Partial | Open Data Folder, View Page Source, Open Link in New Tab, and Copy Link Address are available. Developer Tools and Inspect are missing. |
 | Stylesheets | Partial | [BonBonProfile.cs](BonBonProfile.cs) defaults to Reader for new profiles and preserves existing CSS and selections. Selecting a style reloads the page. |
 | User CSS | Partial | [BonBonTransport.cs](BonBonTransport.cs#L307) appends `urlUserCss` to the page stylesheet. It does not style the entire browser window. |

@@ -320,7 +320,7 @@ internal sealed partial class BrowserWindow
         });
     }
 
-    private async Task<Uri?> LinkAtAsync(PageSession session, Point point, CancellationToken token)
+    internal static async Task<Uri?> LinkAtAsync(PageSession session, BonBonTransport transport, Point point, CancellationToken token)
     {
         var state = await session.GetStateAsync(token);
         point = new Point(point.X + state.ScrollX, point.Y + state.ScrollY);
@@ -351,7 +351,10 @@ internal sealed partial class BrowserWindow
                 link = node;
             }
         }
-        return page?.BonBon.ResolveLink(link?.Element?.GetAttribute("href"));
+        var href = link?.Element?.GetAttribute("href");
+        if (href is null || !Uri.TryCreate(state.Url, UriKind.Absolute, out var pageUrl) || !Uri.TryCreate(pageUrl, href, out var resolved))
+            return null;
+        return transport.ResolveLink(resolved.AbsoluteUri);
     }
 
     internal static IEnumerable<AxNode> AccessibilityNodes(AxNode root, string? query = null)
