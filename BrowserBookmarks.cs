@@ -189,6 +189,8 @@ internal sealed partial class BrowserWindow
                 Children = [BonBonCommand("Add page", () => AddBookmarkNode("page"), disabled: CurrentBookmark() is null),
                     BonBonCommand("New folder", () => AddBookmarkNode("folder")),
                     BonBonCommand("Add separator", () => AddBookmarkNode("separator")),
+                    .. BookmarkOutline.IsBookmarkOnBar(bookmarkNodes, selectedBookmark)
+                        ? new[] { BonBonCommand("Remove from bar", RemoveBookmarkFromBar) } : [],
                     BonBonCommand("Delete", DeleteBookmark, disabled: selected is null || selected.Id == BookmarkOutline.BarId)]
             },
             new TreeView
@@ -264,6 +266,12 @@ internal sealed partial class BrowserWindow
             return true;
         });
         selectedBookmark = null;
+    }
+
+    private void RemoveBookmarkFromBar()
+    {
+        var id = selectedBookmark;
+        ChangeBookmarks(nodes => BookmarkOutline.RemoveBookmarkFromBar(nodes, id), "Moved to bookmarks");
     }
 
     private void SaveBookmarkEdit()

@@ -8,6 +8,30 @@ namespace Halawa.Tests;
 public class BookmarkTests
 {
     [Test]
+    public async Task RemovingFromBarPreservesBookmarkAcrossRestart()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = new BonBonProfile(folder.FullName);
+            var bookmark = new BookmarkNode { Title = "Scripting News", Url = "https://example.test/" };
+            var second = new BookmarkNode { Title = "Other", Url = "https://example.test/other" };
+            profile.UpdateBookmarks(nodes => { nodes[0].Children.AddRange([bookmark, second]); return true; });
+            await Assert.That(BookmarkOutline.IsBookmarkOnBar(profile.Bookmarks(), bookmark.Id)).IsTrue();
+            await Assert.That(profile.UpdateBookmarks(nodes => BookmarkOutline.RemoveBookmarkFromBar(nodes, bookmark.Id))).IsTrue();
+            var saved = new BonBonProfile(folder.FullName).Bookmarks();
+            await Assert.That(BookmarkOutline.IsBookmarkOnBar(saved, bookmark.Id)).IsFalse();
+            await Assert.That(saved[0].Children.Count).IsEqualTo(1);
+            await Assert.That(saved[0].Children[0].Id).IsEqualTo(second.Id);
+            await Assert.That(saved[1].Id).IsEqualTo(bookmark.Id);
+            await Assert.That(saved[1].Title).IsEqualTo(bookmark.Title);
+            await Assert.That(saved[1].Url).IsEqualTo(bookmark.Url);
+            await Assert.That(BookmarkOutline.RemoveBookmarkFromBar(saved, bookmark.Id)).IsFalse();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Test]
     public async Task LegacyBookmarksMigrateOnFirstEditWithoutLosingSettings()
     {
         var folder = Directory.CreateTempSubdirectory();

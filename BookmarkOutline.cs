@@ -40,6 +40,12 @@ internal static class BookmarkOutline
         if (Find(nodes, selected) is { IsFolder: true } folder) return folder.Children;
         return Location(nodes, selected)?.List ?? nodes;
     }
+    public static bool IsBookmarkOnBar(IEnumerable<BookmarkNode> nodes, string? id) =>
+        Find(nodes, BarId)?.Children.Any(node => node.Id == id && node.Url is not null) == true;
+
+    public static bool RemoveBookmarkFromBar(List<BookmarkNode> nodes, string? id) =>
+        id is not null && IsBookmarkOnBar(nodes, id) && Move(nodes, id, BarId, TreeDropPosition.After);
+
     public static bool Move(List<BookmarkNode> nodes, string sourceId, string targetId, TreeDropPosition position)
     {
         if (sourceId == BarId || sourceId == targetId || Location(nodes, sourceId) is not { } source ||
