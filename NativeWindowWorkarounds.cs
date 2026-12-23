@@ -18,8 +18,7 @@ internal sealed class NativeWindowWorkarounds : IDisposable
     private NativeWindowWorkarounds(nint handle, Version gooVersion)
     {
         this.handle = handle;
-        // Goo 0.34.0 fixes obselate/goo#1119. Goo.Widgets 0.24.0 still requires
-        // the old Callback API, so keep the move bypass only for older Goo.
+        // Goo 0.34.0 fixes obselate/goo#1119, so only older versions need the move bypass.
         callback = gooVersion < new Version(0, 34, 0) ? DispatchLegacy : Dispatch;
     }
 

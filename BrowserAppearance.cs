@@ -11,7 +11,8 @@ internal sealed partial class BrowserWindow
     {
         var current = tabs!.Appearance;
         var theme = Theme.Read()!;
-        var dark = theme.FrameTheme == SystemTheme.Dark;
+        var dark = current.Mode == ThemeMode.Dark ||
+            current.Mode == ThemeMode.System && Host.Preferences.Theme == SystemTheme.Dark;
         var size = current.FontSize;
         // Keep the size controls in the same column while the font changes.
         var wide = Host.Size.Width >= 960;

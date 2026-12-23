@@ -34,7 +34,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         page = new BrowserPage(next => Post(() => ApplyPageInfo(next)), message => Post(() => ShowError(message)),
             action => Post(() => ApplyBonBonAction(action)));
         Run(token => worker = page.RunAsync(token));
-        Host.PreviewKeyPressed += BrowserShortcut;
+        Host.Input.PreviewKeyPressed += BrowserShortcut;
         Host.FocusChanged += WindowFocusChanged;
         RefreshBookmarks();
         Rebuild();
@@ -47,7 +47,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
 
     protected override void Unmounting()
     {
-        Host.PreviewKeyPressed -= BrowserShortcut;
+        Host.Input.PreviewKeyPressed -= BrowserShortcut;
         Host.FocusChanged -= WindowFocusChanged;
         StopFrameTimer();
         ClearLinkPreview();
@@ -67,7 +67,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         }
         else if (hasRequestedPage)
         {
-            frameTimer ??= Every(33, Tick);
+            frameTimer ??= Every(TimeSpan.FromMilliseconds(33), Tick);
             if (!Loading && info?.BonBon is { } document && document.StyleRevision != BonBonProfile.Shared.StyleRevision)
                 ReloadOrStop();
         }
@@ -228,7 +228,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         }),
         OnWheel = Wheel,
         OnKeyDown = PageKey,
-        OnTextInput = (Action<string>)(text =>
+        Ime = new TextIme { OnInput = text =>
         {
             if (CanInteract)
                 page!.Send(async (session, token) =>
@@ -237,7 +237,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
                     // Starling delivers the key events even when the page has no focused text field.
                     catch (NoTextControlFocusedException) { }
                 });
-        }),
+        } },
         Children = info?.Url is null ? [StartPage()] :
         [new Goo.Image { Source = page!.Image, Fit = ContentFit.Fill, Width = Length.Percent(100), Height = Length.Percent(100) },
             .. linkPreview is null ? [] : new[] { new Container
@@ -452,7 +452,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         navigation = request;
         hasRequestedPage = true;
         if (IsActive)
-            frameTimer ??= Every(33, Tick);
+            frameTimer ??= Every(TimeSpan.FromMilliseconds(33), Tick);
         Rebuild();
         return true;
     }
@@ -665,11 +665,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
     {
         if (key == Key.V)
         {
-            var clipboard = Host.Clipboard.ReadText();
+            var readText = Host.Clipboard.ReadTextAsync();
             return page!.Send(async (session, token) =>
             {
-                if (clipboard.IsSuccess)
-                    session.Clipboard.WriteText(clipboard.Text);
+                if (await readText is { } text)
+                    session.Clipboard.WriteText(text);
                 else
                     session.Clipboard.Write([]);
 
@@ -683,7 +683,7 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
             var version = session.Clipboard.ChangeCount;
             await session.PressKeyAsync(character, ctrl: true, ct: token);
             if (version != session.Clipboard.ChangeCount && session.Clipboard.ReadText() is { } copied)
-                Post(() => Host.Clipboard.WriteText(copied));
+                Post(() => _ = Host.Clipboard.WriteTextAsync(copied));
         });
     }
 

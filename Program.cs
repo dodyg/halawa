@@ -9,7 +9,7 @@ internal static class Program
     {
         Application.Configure("Halawa", "0.1.0", "com.halawa.browser");
         using var iconData = typeof(Program).Assembly.GetManifestResourceStream("Halawa.WindowIcon.png")!;
-        using var icon = ImageSource.Decode(iconData, null, CancellationToken.None);
+        using var icon = ImageSource.FromStream(iconData);
         var browser = new BrowserTabs(args.FirstOrDefault());
         try
         {

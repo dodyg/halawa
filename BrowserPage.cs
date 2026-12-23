@@ -122,10 +122,11 @@ internal sealed class BrowserPage
                 ? await page.GetStateAsync(token)
                 : await page.AdvanceAsync(token);
             state = await FollowMarkdownAsync(page, state, token);
-            if (state.Url is not null && await page.NeedsRenderAsync(token))
+            if (state.Url is not null && await page.BitmapOutput.NeedsRenderAsync(token))
             {
-                using var frame = await page.RenderAsync(token);
-                Publish(frame.Width, frame.Height, frame.Rgba);
+                using var frame = await page.BitmapOutput.AcquireAsync(token);
+                // Goo retains the premultiplied pixels beyond the Starling frame lease.
+                Publish(frame.View.Width, frame.View.Height, frame.View.Rgba.ToArray());
             }
             UpdateInfo(state);
         }

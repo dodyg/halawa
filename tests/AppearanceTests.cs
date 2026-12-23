@@ -94,14 +94,14 @@ public class AppearanceTests : IDisposable
     }
 
     [Test]
-    public async Task PresetsSupplyBothFrameAndWidgetVariants()
+    public async Task PresetsSupplyLightAndDarkSurfaceAndAccentColors()
     {
         foreach (var preset in BrowserTheme.Presets)
         {
             var light = BrowserTheme.Create(new Appearance(ThemeMode.System, preset));
             var dark = light.Dark!;
-            await Assert.That(light.FrameTheme).IsEqualTo(SystemTheme.Light);
-            await Assert.That(dark.FrameTheme).IsEqualTo(SystemTheme.Dark);
+            await Assert.That(light.BackgroundColor).IsEqualTo(Color.Hex(preset.Light.Surface));
+            await Assert.That(dark.BackgroundColor).IsEqualTo(Color.Hex(preset.Dark.Surface));
             await Assert.That(light.GetColor("accent", default)).IsEqualTo(Color.Hex(preset.Light.Accent));
             await Assert.That(dark.GetColor("accent", default)).IsEqualTo(Color.Hex(preset.Dark.Accent));
         }

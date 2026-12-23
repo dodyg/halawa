@@ -30,7 +30,7 @@ public class LinkPreviewTests
         await using var page = new PageSession(new RenderOptions(new ViewportSize(800, 600)) { HttpTransport = fixture });
         var result = await page.NavigateAsync("https://example.test/start", CancellationToken.None);
         await Assert.That(result.IsOk).IsTrue();
-        using var frame = await page.RenderAsync(CancellationToken.None);
+        using var frame = await page.BitmapOutput.AcquireAsync(CancellationToken.None);
         var tree = await page.GetAccessibilityTreeAsync(CancellationToken.None);
         var heading = BrowserWindow.AccessibilityNodes(tree).First(node => node.Role == AxRole.Heading);
         var point = new Point(heading.Bounds.X + 5, heading.Bounds.Y + heading.Bounds.Height / 2);
