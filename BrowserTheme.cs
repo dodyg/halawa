@@ -50,7 +50,7 @@ internal sealed record BrowserTheme(string Name, Palette Light, Palette Dark)
         var radius = appearance.Corners switch { UiCorners.Square => 0, UiCorners.Round => height / 2, _ => 6 };
         var theme = new Theme
         {
-            FrameTheme = frame, BackgroundColor = surface, Color = ink,
+            BackgroundColor = surface, Color = ink,
             FontFamily = appearance.FontFamily, FontSize = size
         };
         theme.SetMetric("font-size", size);

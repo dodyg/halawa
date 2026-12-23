@@ -24,6 +24,6 @@ for (var run = 1; run <= 5; run++)
     if (!result.IsOk)
         throw new InvalidOperationException($"Navigation failed: {result.Error}");
     var navigation = clock.ElapsedMilliseconds;
-    using var frame = await page.RenderAsync(CancellationToken.None);
-    Console.WriteLine($"{run}: initial={initial} ms, navigation={navigation} ms, first frame={clock.ElapsedMilliseconds} ms ({frame.Width}x{frame.Height})");
+    using var frame = await page.BitmapOutput.AcquireAsync(CancellationToken.None);
+    Console.WriteLine($"{run}: initial={initial} ms, navigation={navigation} ms, first frame={clock.ElapsedMilliseconds} ms ({frame.View.Width}x{frame.View.Height})");
 }

@@ -1,5 +1,6 @@
 using Goo;
 using Goo.Widgets;
+using MenuItem = Goo.Widgets.MenuItem;
 
 namespace Halawa;
 
@@ -201,7 +202,7 @@ internal sealed partial class BrowserWindow
                 OnExpandedIdsChange = (Action<IReadOnlyList<string>>)(ids => expandedBookmarks = ids.ToList()),
                 OnSelect = (Action<string>)SelectBookmark,
                 OnInvoke = (Action<string>)(id => { var node = BookmarkOutline.Find(bookmarkNodes, id); if (node?.Url is not null) OpenBookmark(node.Url); }),
-                OnRename = (Action<string>)(id => { SelectBookmark(id); After(0, () => bookmarkTitleField.Focus()); }),
+                OnRename = (Action<string>)(id => { SelectBookmark(id); After(TimeSpan.Zero, () => bookmarkTitleField.Focus()); }),
                 OnDrop = (Action<TreeDropRequest>)(drop =>
                 {
                     if (drop.SourceIds is { Count: 1 } && drop.TargetId is not null)

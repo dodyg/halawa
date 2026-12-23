@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Goo;
 using Goo.Widgets;
+using MenuItem = Goo.Widgets.MenuItem;
 using Starling.Engine;
 using AxNode = Starling.Engine.Accessibility.AccessibilityNode;
 using AxRole = Starling.Engine.Accessibility.AccessibilityRole;
@@ -240,7 +241,7 @@ internal sealed partial class BrowserWindow
         [.. selectedLink is { } link ? new[]
         {
             BonBonCommand("Open link in new tab", () => tabs?.Add(link.AbsoluteUri, markdown: true), disabled: tabs is null),
-            BonBonCommand("Copy link address", () => Host.Clipboard.WriteText(link.AbsoluteUri))
+            BonBonCommand("Copy link address", () => _ = Host.Clipboard.WriteTextAsync(link.AbsoluteUri))
         } : [], BonBonCommand("View page source", () => OpenAddress(document.Url, true, source: true))],
         _ => []
     };
@@ -597,10 +598,10 @@ internal sealed partial class BrowserWindow
             name = "download";
         var result = await Host.ShowFileDialogAsync(FileDialogKind.SaveFile,
             new FileDialogOptions(initialPath: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), name)), token);
-        if (result.Status != FileDialogStatus.Success || result.Paths.Count == 0)
+        if (result.Count == 0 || result[0].LocalPath is not { } path)
             return;
 
-        try { await page!.BonBon.SaveAsync(uri, result.Paths[0], token); }
+        try { await page!.BonBon.SaveAsync(uri, path, token); }
         catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException) { ShowError(error.Message); }
     }
 
