@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace Halawa;
 
-// Native frame workarounds for Goo 0.33.1 and its SDL Windows backend.
 internal sealed class NativeWindowWorkarounds : IDisposable
 {
     private const uint NonClientLeftButtonDown = 0x00A1;
@@ -16,26 +15,36 @@ internal sealed class NativeWindowWorkarounds : IDisposable
     private readonly SubclassProc callback;
     private bool moving;
 
-    private NativeWindowWorkarounds(nint handle)
+    private NativeWindowWorkarounds(nint handle, Version gooVersion)
     {
         this.handle = handle;
-        callback = Dispatch;
+        // Goo 0.34.0 fixes obselate/goo#1119. Goo.Widgets 0.24.0 still requires
+        // the old Callback API, so keep the move bypass only for older Goo.
+        callback = gooVersion < new Version(0, 34, 0) ? DispatchLegacy : Dispatch;
     }
 
-    public static NativeWindowWorkarounds? Install(nint handle)
+    public static NativeWindowWorkarounds? Install(nint handle) =>
+        Install(handle, typeof(Goo.Window).Assembly.GetName().Version!);
+
+    internal static NativeWindowWorkarounds? Install(nint handle, Version gooVersion)
     {
         if (!OperatingSystem.IsWindows() || handle == 0)
             return null;
-        var hook = new NativeWindowWorkarounds(handle);
+        var hook = new NativeWindowWorkarounds(handle, gooVersion);
         return SetWindowSubclass(handle, hook.callback, SubclassId, 0) ? hook : null;
     }
 
-    private nint Dispatch(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
+    private static nint Dispatch(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
         // Goo routes native maximize clicks to a custom button.
         if (message == NonClientLeftButtonDown && wParam == MaximizeButton)
             return DefWindowProc(hwnd, message, wParam, lParam);
 
+        return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+
+    private nint DispatchLegacy(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
+    {
         // Windows runs the modal move loop inside SC_MOVE. Its low four bits
         // encode the hit test, so a title-bar drag and keyboard Move both match.
         if (message == SystemCommand && (wParam & 0xFFF0) == MoveCommand)
@@ -53,7 +62,7 @@ internal sealed class NativeWindowWorkarounds : IDisposable
         if (moving && message is EnterSizeMove or ExitSizeMove)
             return DefWindowProc(hwnd, message, wParam, lParam);
 
-        return DefSubclassProc(hwnd, message, wParam, lParam);
+        return Dispatch(hwnd, message, wParam, lParam, id, data);
     }
 
     public void Dispose() => RemoveWindowSubclass(handle, callback, SubclassId);

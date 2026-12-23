@@ -8,21 +8,36 @@ namespace Halawa.Tests;
 public class NativeWindowTests
 {
     [Test]
-    public async Task OnlyMoveCommandsBypassLiveResizeNotifications()
+    public async Task LegacyGooBypassesOnlyMoveNotifications()
+    {
+        var received = CaptureNotifications(new Version(0, 33, 1, 0));
+        await Assert.That(received.SequenceEqual([Move, Move, Enter, Move, Exit])).IsTrue();
+    }
+
+    [Test]
+    public async Task FixedGooReceivesMoveAndResizeNotifications()
+    {
+        var received = CaptureNotifications(new Version(0, 34, 0, 0));
+        await Assert.That(received.SequenceEqual([Enter, Move, Exit, Enter, Move, Exit, Enter, Move, Exit])).IsTrue();
+    }
+
+    private const uint Enter = 0x0231, Exit = 0x0232, Move = 0x0003;
+
+    private static List<uint> CaptureNotifications(Version gooVersion)
     {
         // A message-only window lets us stand in for Goo without moving a real window.
         var received = new List<uint>();
-        const uint command = 0x0112, enter = 0x0231, exit = 0x0232, move = 0x0003;
+        const uint command = 0x0112;
         nint Backend(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
         {
             if (message == command)
             {
-                SendMessageW(hwnd, enter, 0, 0);
-                SendMessageW(hwnd, move, 0, 0);
-                SendMessageW(hwnd, exit, 0, 0);
+                SendMessageW(hwnd, Enter, 0, 0);
+                SendMessageW(hwnd, Move, 0, 0);
+                SendMessageW(hwnd, Exit, 0, 0);
                 return 0;
             }
-            if (message is enter or exit or move)
+            if (message is Enter or Exit or Move)
                 received.Add(message);
             return DefSubclassProc(hwnd, message, wParam, lParam);
         }
@@ -35,7 +50,7 @@ public class NativeWindowTests
         {
             if (!SetWindowSubclass(window, backend, 1, 0))
                 throw new InvalidOperationException("Could not attach test backend.");
-            using var hook = NativeWindowWorkarounds.Install(window)
+            using var hook = NativeWindowWorkarounds.Install(window, gooVersion)
                 ?? throw new InvalidOperationException("Could not attach native workarounds.");
             SendMessageW(window, command, 0xF012, 0); // Title bar
             SendMessageW(window, command, 0xF010, 0); // Keyboard Move
@@ -47,7 +62,7 @@ public class NativeWindowTests
             GC.KeepAlive(backend);
         }
 
-        await Assert.That(received.SequenceEqual([move, move, enter, move, exit])).IsTrue();
+        return received;
     }
 
     private delegate nint SubclassProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
