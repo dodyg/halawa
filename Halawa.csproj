@@ -12,14 +12,16 @@
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="benchmarks/**/*.cs" />
     <EmbeddedResource Include="assets/halawa-window.png" LogicalName="Halawa.WindowIcon.png" />
+    <EmbeddedResource Include="assets/highlight.min.js" LogicalName="Halawa.Highlight.js" />
+    <None Update="assets/highlight-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Halawa.Tests" />
     <InternalsVisibleTo Include="Halawa.Benchmarks" />
     <PackageReference Include="Goo" Version="0.33.1" />
     <PackageReference Include="Goo.Widgets" Version="0.24.0" />
     <PackageReference Include="Starling.Engine" Version="0.9.0" />
-    <PackageReference Include="AngleSharp" Version="1.11.1" />
-    <PackageReference Include="Markdig" Version="1.6.0" />
-    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="AngleSharp" Version="1.11.3" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="Jint" Version="4.18.2" />
   </ItemGroup>
 </Project>

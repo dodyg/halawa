@@ -36,7 +36,11 @@ internal sealed partial class BrowserWindow
 
     private Blob BrowserMenu()
     {
-        var items = new List<MenuItem> { MenuAction("find", "Find in Page", OpenFind, info?.Url is null, "Ctrl+F") };
+        var items = new List<MenuItem>
+        {
+            MenuAction("home", "Home", GoHome, Loading, "Ctrl+Shift+H"),
+            MenuAction("find", "Find in Page", OpenFind, info?.Url is null, "Ctrl+F")
+        };
         if (BonBonMode)
         {
             var document = info?.BonBon;
@@ -52,6 +56,8 @@ internal sealed partial class BrowserWindow
         }
         if (tabs is not null)
             items.Add(MenuAction("appearance", "Appearance", () => TogglePanel(BonBonPanel.Appearance)));
+        items.Add(new MenuItem { Id = "about-separator", Separator = true });
+        items.Add(MenuAction("about", "About Halawa", OpenAbout));
         return new MenuButton
         {
             Trigger = new Text { Content = "⋯", FontSize = 19 },
@@ -107,7 +113,7 @@ internal sealed partial class BrowserWindow
     private IEnumerable<Blob> BonBonControls()
     {
         var document = info?.BonBon;
-        if (BonBonMode)
+        if (BonBonMode && !ShortAppearancePanel)
         {
             yield return new Container
             {
@@ -136,7 +142,7 @@ internal sealed partial class BrowserWindow
             {
                 Key = "bonbon-panel",
                 Class = "browser-panel",
-                FlexShrink = bonBonPanel == BonBonPanel.Bookmarks ? 1 : 0,
+                FlexShrink = bonBonPanel is BonBonPanel.Appearance or BonBonPanel.Bookmarks ? 1 : 0,
                 MinHeight = 0,
                 Children =
                 [
@@ -147,6 +153,11 @@ internal sealed partial class BrowserWindow
                         Children =
                         [
                             new Text { Content = PanelTitle(), Class = "browser-panel-title", FlexGrow = 1 },
+                            .. bonBonPanel == BonBonPanel.Appearance ? new[]
+                            {
+                                BonBonCommand("Reset defaults", () => ApplyAppearance(Appearance.Default),
+                                    disabled: tabs!.Appearance == Appearance.Default)
+                            } : [],
                             Button("×", "Close panel", ClosePanel)
                         ]
                     },
@@ -189,7 +200,14 @@ internal sealed partial class BrowserWindow
                 string.Equals(style, currentStylesheet, StringComparison.OrdinalIgnoreCase))).ToList()
         }],
         BonBonPanel.Bookmarks => BookmarkEditor(),
-        BonBonPanel.History => [PageList(history, "History", "Pages you visit in BonBon mode appear here.")],
+        BonBonPanel.History =>
+        [new Container
+        {
+            FlexDirection = FlexDirection.Row, FlexWrap = FlexWrap.Wrap, Gap = 4,
+            Children = [BonBonCommand("Home", GoHome, disabled: Loading),
+                BonBonCommand("Back", Back, disabled: Loading || info?.CanGoBack != true),
+                BonBonCommand("Forward", Forward, disabled: Loading || info?.CanGoForward != true)]
+        }, PageList(history, "History", "Pages you visit in BonBon mode appear here.")],
         BonBonPanel.Find =>
         [new Container
         {
@@ -448,6 +466,31 @@ internal sealed partial class BrowserWindow
         history.Insert(0, new ContentsLink(document.Url, document.Title));
         if (history.Count > 100)
             history.RemoveAt(100);
+    }
+
+    private void GoHome()
+    {
+        if (Loading) return;
+        RunBackground(_ =>
+        {
+            try
+            {
+                var home = BonBonProfile.Shared.Settings().HomeAddress;
+                Post(() =>
+                {
+                    if (!IsActive || Loading) return;
+                    if (home is null)
+                        ShowError("Set urlHomePage in config.json to a valid HTTP or HTTPS address.");
+                    else
+                    {
+                        bonBonPanel = BonBonPanel.None;
+                        Navigate(home.AbsoluteUri);
+                    }
+                });
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            { Post(() => ShowError($"Could not read the home page setting: {error.Message}")); }
+        });
     }
 
     private void EnableBonBonProtocol() => RunBackground(_ =>

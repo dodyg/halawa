@@ -20,7 +20,7 @@ internal static class Program
                 Size = new LayoutSize(1200, 800),
                 MinSize = new LayoutSize(480, 320),
                 Resizable = true,
-                Theme = browser.Appearance.Preset.Create(),
+                Theme = BrowserTheme.Create(browser.Appearance),
                 ThemeMode = browser.Appearance.Mode,
                 Root = browser
             });

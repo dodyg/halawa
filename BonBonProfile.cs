@@ -179,6 +179,7 @@ internal sealed record BonBonSettings
 {
     public string Stylesheet { get; init; } = "reader";
     public string? UrlUserCss { get; init; }
+    public string? UrlHomePage { get; init; } = "https://dave.writersweb.org/";
     public string? UrlForNewPost { get; init; } = "https://chat.bonbon.md/";
     public string? BlogsDomain { get; init; } = "bonbon.md";
     public Dictionary<string, string> EditorIdentities { get; init; } = new(StringComparer.OrdinalIgnoreCase);
@@ -189,4 +190,7 @@ internal sealed record BonBonSettings
     public Dictionary<string, string> Bookmarks { get; init; } = new();
     public List<BookmarkNode>? BookmarkTree { get; init; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalSettings { get; init; }
+
+    [JsonIgnore]
+    public Uri? HomeAddress => Uri.TryCreate(UrlHomePage, UriKind.Absolute, out var url) ? BonBonDocument.WebUri(url) : null;
 }

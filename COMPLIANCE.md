@@ -1,15 +1,14 @@
 # Halawa compatibility with BonBon 0.6.46
 
-**Partially compliant.** Halawa supports Markdown reading, collection settings on nested pages, calendar navigation, and link previews. Remaining gaps include bookmark management, some link previews, syntax coloring, and window-wide styling.
+**Partially compliant.** Halawa supports Markdown reading, nested site settings, calendar navigation, bookmark management, link previews, syntax coloring, and interface appearance controls. Remaining differences include unreliable detection of some inline links, missing Developer Tools and Inspect, and the scope of user CSS.
 
 This review compares the Halawa working tree with the November 13, 2026 draft of the [BonBon 0.6.46 guide](https://github.com/scripting/BonBon/blob/main/docs/bonbonSkillFromClaude.md). It excludes the “Getting it” section.
 
 ## Verification
 
-- `dotnet build --no-restore` succeeded with zero warnings and zero errors.
-- Run the [offline TUnit suite](tests/BonBonTests.cs) with `dotnet run --project tests/Halawa.Tests.csproj`. It covers metadata inheritance, caching, calendar dates, server error details, and stylesheet persistence.
-- A separate temporary HTTP and WebSocket harness passed **15 of 15 checks** after the inheritance fix, up from 14. This harness is outside the repository.
-- Live checks covered the metadata below, calendar navigation, and a failed page request in the desktop app. Other desktop controls were reviewed in source.
+- On December 13, 2026, the offline TUnit suite passed **56 tests** using a separate build output directory. It covers metadata, caching, bookmarks, appearance preferences, syntax coloring, and other behavior. Run it with `dotnet run --project tests/Halawa.Tests.csproj`.
+- An earlier temporary HTTP and WebSocket harness passed **15 of 15 checks** after the inheritance fix, up from 14. This harness is outside the repository.
+- Earlier live checks covered the metadata below, calendar navigation, and a failed page request in the desktop app. The table distinguishes those checks from implementation found by source review.
 
 ## Nested site settings
 
@@ -49,19 +48,20 @@ Before the fix, the dated page missed both settings from the [collection configu
 | Tabs | Implemented | [BrowserTabs.cs](BrowserTabs.cs) supports drag reordering. Ctrl-click opens links in a new tab. |
 | Find in page | Implemented | [BrowserBonBon.cs](BrowserBonBon.cs) handles Ctrl+F, Enter, Shift+Enter, and Escape. |
 | Calendar | Passed | The calendar uses OPML calendarYear, calendarMonth, and calendarDay entries. Switching from December to November and opening the November 30 post worked on Scripting News. |
-| Bookmarks | Partial | Ctrl+D, a tree editor, nested menus, separators, a bookmarks bar, and in-window page/link drops are implemented. Link dragging uses the link-preview hit test, which cannot resolve some inline links. |
-| History | Partial | Newest-first history and back and forward controls are available. The documented Home command is missing. |
+| Bookmarks | Partial | Ctrl+D, a tree editor, nested folders and menus, separators, reordering, and a bookmarks bar are implemented. A bookmark can be removed from the bar without being deleted; [tests](tests/BookmarkTests.cs) cover persistence and hierarchy. Page and link drops work within the window, but link dragging cannot resolve some inline links. |
+| History | Implemented | Newest-first BonBon history, Home, Back, and Forward are available. Home uses `urlHomePage` from the BonBon configuration and supports Ctrl+Shift+H. |
 | Link preview | Partial | Hovering shows the destination at the bottom left. Starling reports zero-size bounds for some inline links; in those cases Halawa can resolve a link only when its enclosing block has a single link. |
 | Browser and context menus | Partial | Open Data Folder, View Page Source, Open Link in New Tab, and Copy Link Address are available. Developer Tools and Inspect are missing. |
 | Stylesheets | Partial | [BonBonProfile.cs](BonBonProfile.cs) defaults to Reader for new profiles and preserves existing CSS and selections. Selecting a style reloads the page. |
-| User CSS | Partial | [BonBonTransport.cs](BonBonTransport.cs#L307) appends `urlUserCss` to the page stylesheet. It does not style the entire browser window. |
+| Appearance | Implemented | The Appearance panel controls light, dark, or system mode, palette, interface font and size, spacing, and corners. Preferences persist and can be reset; [tests](tests/AppearanceTests.cs) cover persistence and theme settings. |
+| User CSS | Partial | [BonBonTransport.cs](BonBonTransport.cs) appends `urlUserCss` to the page stylesheet. It does not style the entire browser window; the Appearance controls customize the interface separately. |
 
 ### Other content and errors
 
 | Feature | Result | Evidence or limitation |
 | --- | --- | --- |
 | HTML links and typed addresses | Passed | With no Markdown alternate, a click requested an external browser and a typed address displayed escaped source. Halawa prefers a Markdown alternate when available. |
-| Source files | Partial | Text display is available. The default reader lacks syntax coloring for XML, OPML, JSON, and source code. |
+| Source files | Passed | [Tests](tests/BonBonSyntaxTests.cs) cover colored XML/OPML, JSON, JavaScript, and HTML source, handler listings, escaping, and plain-text fallback. The bundled highlighter also supports other common source languages; unknown files and listings exceeding its size or execution limits remain plain text. |
 | Standalone pictures | Implemented | Recognized raster images use a centered figure. |
 | Downloads | Passed | The binary fixture displayed its name, size, and a Download link. Size depends on the server supplying a content length. Halawa also has a dedicated PDF viewer. |
 | Failed navigation | Partial | A live 404 kept the previous page visible and the attempted URL editable. [BonBonTransport.cs](BonBonTransport.cs) includes short text, HTML, or JSON error details when available. Halawa uses an error bar instead of a dialog. |

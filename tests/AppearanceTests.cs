@@ -24,6 +24,63 @@ public class AppearanceTests : IDisposable
     }
 
     [Test]
+    public async Task LegacySettingsKeepTheSelectedModeAndPalette()
+    {
+        var path = Path.Combine(folder.FullName, "appearance.txt");
+        File.WriteAllText(path, "Dark\nIris\n");
+        var appearance = Appearance.Load(path);
+        await Assert.That(appearance).IsEqualTo(new Appearance(ThemeMode.Dark,
+            BrowserTheme.Presets.Single(p => p.Name == "Iris")));
+    }
+
+    [Test]
+    public async Task PreferencesRoundTripWithEveryFontAndLayout()
+    {
+        var path = Path.Combine(folder.FullName, "appearance.txt");
+        foreach (var font in Appearance.Fonts)
+        foreach (var spacing in Enum.GetValues<UiSpacing>())
+        foreach (var corners in Enum.GetValues<UiCorners>())
+        {
+            var selected = Appearance.Default with { FontFamily = font, FontSize = 17, Spacing = spacing, Corners = corners };
+            await Assert.That(selected.Save(path)).IsTrue();
+            await Assert.That(Appearance.Load(path)).IsEqualTo(selected);
+        }
+    }
+
+    [Test]
+    public async Task InvalidStyleFieldsFallBackIndependently()
+    {
+        var path = Path.Combine(folder.FullName, "appearance.txt");
+        File.WriteAllText(path, "Light\nSlate\nunknown\n21\nRoomy\n99");
+        await Assert.That(Appearance.Load(path)).IsEqualTo(Appearance.Default with
+        {
+            Mode = ThemeMode.Light, Spacing = UiSpacing.Roomy
+        });
+    }
+
+    [Test]
+    public async Task BothThemeVariantsApplyTypographyAndControlMetrics()
+    {
+        var light = BrowserTheme.Create(Appearance.Default with
+        {
+            FontFamily = "Georgia", FontSize = 20, Spacing = UiSpacing.Roomy, Corners = UiCorners.Round
+        });
+        var compact = BrowserTheme.Create(Appearance.Default with
+        {
+            FontSize = 20, Spacing = UiSpacing.Compact, Corners = UiCorners.Square
+        });
+        foreach (var variant in new[] { light, light.Dark! })
+        {
+            await Assert.That(variant.FontFamily).IsEqualTo("Georgia");
+            await Assert.That(variant.GetMetric("font-size", 0)).IsEqualTo(20d);
+            var height = variant.GetMetric("control-height", 0);
+            await Assert.That(height).IsGreaterThan(compact.GetMetric("control-height", 0));
+            await Assert.That(variant.GetMetric("control-radius", 0)).IsEqualTo(height / 2);
+        }
+        await Assert.That(compact.GetMetric("control-radius", -1)).IsEqualTo(0d);
+    }
+
+    [Test]
     public async Task MissingOrInvalidPreferencesRestoreSystemSlate()
     {
         var path = Path.Combine(folder.FullName, "appearance.txt");
@@ -41,7 +98,7 @@ public class AppearanceTests : IDisposable
     {
         foreach (var preset in BrowserTheme.Presets)
         {
-            var light = preset.Create();
+            var light = BrowserTheme.Create(new Appearance(ThemeMode.System, preset));
             var dark = light.Dark!;
             await Assert.That(light.FrameTheme).IsEqualTo(SystemTheme.Light);
             await Assert.That(dark.FrameTheme).IsEqualTo(SystemTheme.Dark);

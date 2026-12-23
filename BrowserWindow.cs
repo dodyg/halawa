@@ -91,9 +91,11 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
         {
             FlexDirection = FlexDirection.Row,
             FlexGrow = 1,
+            FlexBasis = 0,
             MinHeight = 0,
+            OverflowY = Overflow.Hidden,
             Children = [Viewport(), .. CalendarBesidePage ? PanelContents(info?.BonBon) : []]
-        }]
+        }, AboutDialog()]
     };
 
     private IEnumerable<Blob> StatusContent()
@@ -477,7 +479,9 @@ internal sealed partial class BrowserWindow(string? startupAddress, BrowserTabs?
 
         if (BonBonShortcut(key, modifiers))
             return true;
-        if (key == Key.L && modifiers == KeyModifiers.Ctrl)
+        if (key == Key.H && modifiers == (KeyModifiers.Ctrl | KeyModifiers.Shift))
+            GoHome();
+        else if (key == Key.L && modifiers == KeyModifiers.Ctrl)
         {
             addressField.Focus();
             addressField.SelectText(0, address.Length);

@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Halawa.csproj" />
-    <PackageReference Include="TUnit" Version="1.92.0" />
+    <PackageReference Include="TUnit" Version="1.95.10" />
   </ItemGroup>
 </Project>

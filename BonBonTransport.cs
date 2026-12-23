@@ -254,9 +254,12 @@ internal sealed partial class BonBonTransport : DelegatingHandler
                 return await ReadPageAsync(route, fallback, kind, null, token);
 
             var html = BonBonDocument.Source(source);
+            var plain = html;
             var info = new BonBonPageInfo(actual, title);
             if (kind != "source" && !BonBonDocument.IsHtml(media, extension))
                 (html, info) = RenderWithHandler(route, requested, actual, response, media, extension, source, html, info, token);
+            if (html == plain)
+                html = BonBonSyntax.Source(source, BonBonSyntax.Language(extension, media), token);
             return await BuildAsync(route, info, html, token);
         }
 
@@ -339,8 +342,9 @@ internal sealed partial class BonBonTransport : DelegatingHandler
         if (result?.Html is not { } html)
             return (fallback, info);
 
-        return (BonBonDocument.Rewrite(html, actual, route, null, link => Route("follow", link).AbsoluteUri,
-            link => Route("image", link).AbsoluteUri), info with { Title = result.Title ?? info.Title });
+        html = BonBonDocument.Rewrite(html, actual, route, null, link => Route("follow", link).AbsoluteUri,
+            link => Route("image", link).AbsoluteUri);
+        return (BonBonSyntax.HandlerListing(html, token), info with { Title = result.Title ?? info.Title });
     }
 
     private async Task<HttpResponseMessage> MarkdownPageAsync(Uri route, Uri actual, Uri canonical, string title,
@@ -370,7 +374,7 @@ internal sealed partial class BonBonTransport : DelegatingHandler
     private async Task<HttpResponseMessage> BuildAsync(Uri route, BonBonPageInfo info, string body, CancellationToken token,
         IReadOnlyDictionary<string, string>? metadata = null, string pageClass = "page")
     {
-        var css = await profile.ReadCssAsync(token);
+        var css = BonBonSyntax.Css + "\n" + await profile.ReadCssAsync(token);
         if (Uri.TryCreate(profile.Settings().UrlUserCss, UriKind.Absolute, out var custom) && BonBonDocument.WebUri(custom) is not null)
         {
             try
