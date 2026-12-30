@@ -20,7 +20,7 @@ dotnet publish -c Release -r win-arm64 --self-contained false
 
 NuGet restores Starling's prerelease font dependency from the Six Labors feed listed in `NuGet.config`.
 
-Run the offline TUnit regression suite with `dotnet run --project tests/Halawa.Tests.csproj`.
+Run the offline TUnit regression suite with `dotnet run --project tests/Halawa.Tests.csproj`. The suite also drives the browser window without a display through Goo's `HeadlessWindowHost`; because live Goo windows share one thread, its tests run one at a time.
 
 ## Appearance
 
